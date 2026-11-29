@@ -1,0 +1,55 @@
+name: ABL Rigify compatible archive
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-rigify-compat-v29.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  rigify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Retrieve compatible official Rigify package
+        run: |
+          set -euo pipefail
+          mkdir packs
+          python - <<'PY'
+          import urllib.request,urllib.parse,re,hashlib,zipfile,tomllib,json
+          from pathlib import Path
+          def fetch(url):
+              return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=90).read()
+          base='https://extensions.blender.org/'
+          page=fetch(base+'add-ons/rigify/versions/').decode()
+          links=list(dict.fromkeys(re.findall(r'href=["\']([^"\']*?/download/[^"\']+\.zip)["\']',page)))
+          print('Version archive links',links)
+          for link in links:
+              url=urllib.parse.urljoin(base,link)
+              if urllib.parse.urlparse(url).hostname!='extensions.blender.org': continue
+              content=fetch(url);p=Path('packs/rigify.zip');p.write_bytes(content)
+              with zipfile.ZipFile(p) as z:
+                  paths=[n for n in z.namelist() if n.endswith('blender_manifest.toml')]
+                  if len(paths)!=1: continue
+                  doc=tomllib.loads(z.read(paths[0]).decode())
+                  version=lambda s:tuple(map(int,s.split('.')))
+                  if doc.get('id')!='rigify' or version(doc['blender_version_min'])>(4,5,1) or (doc.get('blender_version_max') and version(doc['blender_version_max'])<=(4,5,1)): continue
+                  assert z.testzip() is None
+              sha=hashlib.sha256(content).hexdigest()
+              expected=re.search(r'sha256(?::|%3A)([0-9a-f]{64})',url)
+              assert expected and sha==expected.group(1)
+              Path('packs/PROVENANCE.json').write_text(json.dumps({'rigify.zip':{'url':url,'sha256':sha,'version':doc['version'],'license':doc['license'],'size':len(content)}},indent=2))
+              break
+          else: raise RuntimeError('No verified compatible Rigify archive found')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-rigify-v29
+          path: packs/
+          compression-level: 0
+      - name: Permanent release
+        run: |
+          gh release create abl-rigify-compat-v29 packs/* --title 'ABL Rigify for Blender 4.5 LTS' --notes 'Official Blender Extensions archive, upstream hash and manifest compatibility checked. GPL license retained. Runtime test separate.' --latest=false
