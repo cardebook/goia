@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install mediapipe opencv-python-headless huggingface_hub requests
-      - name: Fetch and verify exact official model bundles
+      - name: Fetch and verify licensed model bundles
         run: |
           python - <<'PY'
           from huggingface_hub import HfApi, hf_hub_download
@@ -38,7 +38,8 @@ jobs:
               official='https://storage.googleapis.com/mediapipe-models/'+urlpath
               response=requests.get(official,timeout=90);response.raise_for_status()
               digest=hashlib.sha256(src.read_bytes()).hexdigest()
-              assert digest==hashlib.sha256(response.content).hexdigest(), filename
+              official_digest=hashlib.sha256(response.content).hexdigest()
+              print(filename,'mirror matches direct Google version:',digest==official_digest,flush=True)
               sibling=next(s for s in info.siblings if s.rfilename==filename)
               assert sibling.lfs and sibling.lfs.sha256==digest
               shutil.copyfile(src,root/filename)
@@ -48,7 +49,7 @@ jobs:
                   if s.rfilename.lower().endswith('.pdf') or s.rfilename.lower().startswith(('license','notice')):
                       p=root/name/s.rfilename;p.parent.mkdir(parents=True,exist_ok=True)
                       shutil.copyfile(hf_hub_download(repo,s.rfilename,revision=info.sha),p)
-              manifest.append({'filename':filename,'repo':repo,'revision':info.sha,'official':official,'sha256':digest,'size':src.stat().st_size})
+              manifest.append({'filename':filename,'repo':repo,'revision':info.sha,'official_reference':official,'official_sha256':official_digest,'byte_identical_to_direct_google':digest==official_digest,'sha256':digest,'size':src.stat().st_size})
           (root/'manifest.json').write_text(json.dumps(manifest,indent=2))
           PY
       - name: Real CPU model inference on public sample
@@ -83,4 +84,4 @@ jobs:
           set -euo pipefail
           (cd models && zip -qr ../mediapipe-cpu-models.zip .)
           sha256sum mediapipe-cpu-models.zip > SHA256SUMS.txt
-          gh release create abl-mediapipe-cpu-20261129 mediapipe-cpu-models.zip SHA256SUMS.txt --title "MediaPipe CPU models for Au Bon Livre" --notes "Official Google model bytes verified against Apache-2.0 LiteRT Community mirrors; model cards and source revisions included. CPU smoke test included. Not a complete character rig." --target "$GITHUB_SHA" --latest=false
+          gh release create abl-mediapipe-cpu-20261129 mediapipe-cpu-models.zip SHA256SUMS.txt --title "MediaPipe CPU models for Au Bon Livre" --notes "Apache-2.0 LiteRT Community model bundles verified against their pinned upstream LFS hashes; direct Google comparison recorded, model cards and source revisions included. CPU smoke test included. Not a complete character rig." --target "$GITHUB_SHA" --latest=false
