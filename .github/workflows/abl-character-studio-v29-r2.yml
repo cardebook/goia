@@ -1,0 +1,62 @@
+name: ABL character studio packs V29 retry
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-character-studio-v29-r2.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  character-packs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch official Blender extensions and MakeHuman assets
+        run: |
+          set -euo pipefail
+          mkdir packs
+          python - <<'PY'
+          import json, urllib.request, urllib.parse, pathlib, hashlib, zipfile, shutil
+          dest=pathlib.Path('packs')
+          index='https://extensions.blender.org/api/v1/extensions/'
+          def fetch(url):
+              return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'ABL-Studio/1.0'}),timeout=120)
+          data=json.load(fetch(index+'?blender_version=4.5.1&platform=linux-x64'))['data']
+          print('Extension records:',len(data),[(x['id'],x.get('version'),x.get('blender_version_min'),x.get('blender_version_max')) for x in data if 'rigify' in x['id'] or x['id']=='mpfb'])
+          records={}
+          def download(name,url,expected=None):
+              p=dest/name
+              with fetch(url) as src,p.open('wb') as out: shutil.copyfileobj(src,out)
+              with p.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
+              if expected and digest!=expected.removeprefix('sha256:'): raise ValueError(f'Checksum mismatch: {name}')
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None
+              records[name]={'url':url,'sha256':digest,'size':p.stat().st_size}
+          for id in ('mpfb','rigify'):
+              versions=[x for x in data if x['id']==id and tuple(map(int,x.get('blender_version_min','0.0.0').split('.'))) <= (4,5,1) and (not x.get('blender_version_max') or tuple(map(int,x['blender_version_max'].split('.'))) > (4,5,1))]
+              if id=='mpfb': versions=[x for x in versions if x['version']=='2.0.18']
+              if not versions:
+                  if id=='mpfb': raise ValueError(f'Compatible official extension missing: {id}')
+                  print('Rigify missing for this Blender version; preserve MPFB and packs separately.')
+                  continue
+              item=versions[0]
+              download(id+'.zip',urllib.parse.urljoin(index,item['archive_url']),item['archive_hash'])
+              records[id+'.zip']['version']=item['version']
+              records[id+'.zip']['license']=item.get('license')
+          for name,sub in [('system_assets.zip','asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip'),('system_poses.zip','asset_packs/makehuman_system_poses/makehuman_system_poses_cc0.zip'),('faceunits01.zip','functional/faceunits01.zip'),('visemes01.zip','functional/visemes01.zip')]:
+              try: download(name,'https://files2.makehumancommunity.org/'+sub)
+              except Exception: download(name,'https://files.makehumancommunity.org/'+sub)
+          (dest/'PROVENANCE.json').write_text(json.dumps(records,indent=2))
+          print(json.dumps(records,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-character-packs-v29
+          path: packs/
+          compression-level: 0
+      - name: Preserve source archives permanently
+        run: |
+          gh release create abl-character-packs-v29 packs/* --title 'ABL V29 — MPFB and official character assets (Rigify when compatible)' --notes 'Unmodified Blender Extensions packages available for Blender 4.5.1 and official MakeHuman packs. Check provenance for actual included files. See PROVENANCE.json for source URLs and SHA-256. MPFB and Rigify code GPL; keep original notices, check individual asset licenses. This release establishes archive integrity, not an end-to-end animation test.' --latest=false
