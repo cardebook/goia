@@ -1,0 +1,81 @@
+name: ABL character studio packs V29
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-character-studio-v29.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  character-packs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch official Blender extensions and MakeHuman assets
+        run: |
+          set -euo pipefail
+          mkdir packs
+          python - <<'PY'
+          import json, urllib.request, urllib.parse, pathlib, hashlib, zipfile, shutil
+          dest=pathlib.Path('packs')
+          index='https://extensions.blender.org/api/v1/extensions/'
+          def fetch(url):
+              return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'ABL-Studio/1.0'}),timeout=120)
+          data=json.load(fetch(index))['data']
+          records={}
+          def download(name,url,expected=None):
+              p=dest/name
+              with fetch(url) as src,p.open('wb') as out: shutil.copyfileobj(src,out)
+              with p.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
+              if expected and digest!=expected.removeprefix('sha256:'): raise ValueError(f'Checksum mismatch: {name}')
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None
+              records[name]={'url':url,'sha256':digest,'size':p.stat().st_size}
+          for id in ('mpfb','rigify'):
+              versions=[x for x in data if x['id']==id and tuple(map(int,x.get('blender_version_min','0.0.0').split('.'))) <= (4,5,1) and (not x.get('blender_version_max') or tuple(map(int,x['blender_version_max'].split('.'))) > (4,5,1))]
+              if id=='mpfb': versions=[x for x in versions if x['version']=='2.0.18']
+              assert versions, f'Compatible official extension missing: {id}'
+              item=versions[0]
+              download(id+'.zip',urllib.parse.urljoin(index,item['archive_url']),item['archive_hash'])
+              records[id+'.zip']['version']=item['version']
+              records[id+'.zip']['license']=item.get('license')
+          for name,sub in [('system_assets.zip','asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip'),('system_poses.zip','asset_packs/makehuman_system_poses/makehuman_system_poses_cc0.zip'),('faceunits01.zip','functional/faceunits01.zip'),('visemes01.zip','functional/visemes01.zip')]:
+              try: download(name,'https://files2.makehumancommunity.org/'+sub)
+              except Exception: download(name,'https://files.makehumancommunity.org/'+sub)
+          (dest/'PROVENANCE.json').write_text(json.dumps(records,indent=2))
+          print(json.dumps(records,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-character-packs-v29
+          path: packs/
+          compression-level: 0
+      - name: Preserve source archives permanently
+        run: |
+          gh release create abl-character-packs-v29 packs/* --title 'ABL V29 — MPFB, Rigify and official character assets' --notes 'Unmodified Blender Extensions packages and official MakeHuman packs. See PROVENANCE.json for source URLs and SHA-256. MPFB and Rigify code GPL; keep original notices, check individual asset licenses. This release establishes archive integrity, not an end-to-end animation test.' --latest=false
+  super-resolution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download official Real-ESRGAN animation model
+        run: |
+          set -euo pipefail
+          mkdir sr
+          curl --fail --location --retry 3 'https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth' -o sr/RealESRGAN_x4plus_anime_6B.pth
+          test "$(stat -c %s sr/RealESRGAN_x4plus_anime_6B.pth)" = 17938799
+          curl --fail --location --retry 3 'https://raw.githubusercontent.com/xinntao/Real-ESRGAN/master/LICENSE' -o sr/LICENSE.txt
+          (cd sr; sha256sum RealESRGAN_x4plus_anime_6B.pth > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-realesrgan-anime-v29
+          path: sr/
+          compression-level: 0
+      - name: Publish durable model
+        run: |
+          gh release create abl-realesrgan-anime-v29 sr/* --title 'ABL Real-ESRGAN anime 6B x4' --notes 'Official pretrained animation model from xinntao/Real-ESRGAN release v0.2.2.4. Retain upstream license and SHA-256. Model archive verified; inference requires CPU PyTorch or another compatible runtime.' --latest=false
