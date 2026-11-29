@@ -1,0 +1,49 @@
+name: ABL Kenney starter assets from GitHub
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-game-assets-github-v29.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch pinned official assets
+        run: |
+          set -euo pipefail
+          mkdir packs
+          python - <<'PY'
+          import urllib.request,tarfile,io,zipfile,hashlib,json,pathlib
+          records={}
+          for repo,sha in [('Starter-Kit-3D-Platformer','3fa8a04b1c01ab23db43123d4ce814a34c3fc7f0'),('Starter-Kit-City-Builder','4535092b740b378b700efd9df9e27a631815b84a')]:
+              url=f'https://codeload.github.com/KenneyNL/{repo}/tar.gz/{sha}'
+              data=urllib.request.urlopen(url,timeout=120).read()
+              with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as tar:
+                  readme=next(x for x in tar.getmembers() if x.name.endswith('/README.md') and x.name.count('/')==1)
+                  assert b'CC0 licensed' in tar.extractfile(readme).read()
+                  name=repo+'.zip';p=pathlib.Path('packs')/name
+                  count=0
+                  with zipfile.ZipFile(p,'w',zipfile.ZIP_DEFLATED) as z:
+                      for m in tar.getmembers():
+                          parts=pathlib.PurePosixPath(m.name).parts[1:]
+                          if not m.isfile() or not parts or '..' in parts:continue
+                          if parts[0] in ('models','meshes','sprites','sounds') or parts[0] in ('README.md','LICENSE.md'):
+                              z.writestr('/'.join(parts),tar.extractfile(m).read());count+=1
+                  with zipfile.ZipFile(p) as z:assert z.testzip() is None
+                  records[name]={'url':url,'source_repo':'https://github.com/KenneyNL/'+repo,'revision':sha,'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'size':p.stat().st_size,'files':count,'license':'CC0 assets; retained MIT code/documentation notice'}
+          pathlib.Path('packs/PROVENANCE.json').write_text(json.dumps(records,indent=2))
+          print(json.dumps(records,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-kenney-starter-assets
+          path: packs/
+      - name: Permanent release
+        run: |
+          gh release create abl-kenney-starter-assets-v29 packs/* --title 'ABL AssetForge Kenney starter assets' --notes 'Selected CC0 sprites, models and sound effects from two official Kenney GitHub projects. Original README and license notices preserved; source commits pinned in PROVENANCE.json. Not the entire Kenney library.' --latest=false
