@@ -1,0 +1,86 @@
+name: MediaPipe weights and CPU smoke test
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-mediapipe-v27.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install mediapipe opencv-python-headless huggingface_hub requests
+      - name: Fetch and verify exact official model bundles
+        run: |
+          python - <<'PY'
+          from huggingface_hub import HfApi, hf_hub_download
+          import hashlib, json, pathlib, requests, shutil, zipfile
+          items=[
+            ('MediaPipe-PoseLandmarker-Full','pose_landmarker_full.task','pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'),
+            ('MediaPipe-HandLandmarker-Full','hand_landmarker.task','hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'),
+            ('MediaPipe-FaceLandmarker','face_landmarker.task','face_landmarker/face_landmarker/float16/1/face_landmarker.task')]
+          root=pathlib.Path('models');root.mkdir()
+          manifest=[]
+          for name,filename,urlpath in items:
+              repo='litert-community/'+name
+              info=HfApi().model_info(repo,files_metadata=True,token=False)
+              if info.gated or info.card_data.to_dict().get('license')!='apache-2.0': raise RuntimeError('Unexpected license/access')
+              src=pathlib.Path(hf_hub_download(repo,filename,revision=info.sha,token=False))
+              official='https://storage.googleapis.com/mediapipe-models/'+urlpath
+              response=requests.get(official,timeout=90);response.raise_for_status()
+              digest=hashlib.sha256(src.read_bytes()).hexdigest()
+              assert digest==hashlib.sha256(response.content).hexdigest(), filename
+              sibling=next(s for s in info.siblings if s.rfilename==filename)
+              assert sibling.lfs and sibling.lfs.sha256==digest
+              shutil.copyfile(src,root/filename)
+              with zipfile.ZipFile(root/filename) as z: assert z.testzip() is None
+              shutil.copyfile(hf_hub_download(repo,'README.md',revision=info.sha),root/(name+'-README.md'))
+              for s in info.siblings:
+                  if s.rfilename.lower().endswith('.pdf') or s.rfilename.lower().startswith(('license','notice')):
+                      p=root/name/s.rfilename;p.parent.mkdir(parents=True,exist_ok=True)
+                      shutil.copyfile(hf_hub_download(repo,s.rfilename,revision=info.sha),p)
+              manifest.append({'filename':filename,'repo':repo,'revision':info.sha,'official':official,'sha256':digest,'size':src.stat().st_size})
+          (root/'manifest.json').write_text(json.dumps(manifest,indent=2))
+          PY
+      - name: Real CPU model inference on public sample
+        run: |
+          python - <<'PY'
+          import mediapipe as mp, numpy as np, json, requests, cv2
+          from pathlib import Path
+          vision=mp.tasks.vision
+          report={'version':mp.__version__}
+          blank=mp.Image(image_format=mp.ImageFormat.SRGB,data=np.zeros((256,256,3),dtype=np.uint8))
+          for name,cls,opt in [('pose_landmarker_full',vision.PoseLandmarker,vision.PoseLandmarkerOptions),('hand_landmarker',vision.HandLandmarker,vision.HandLandmarkerOptions),('face_landmarker',vision.FaceLandmarker,vision.FaceLandmarkerOptions)]:
+              kwargs={'base_options':mp.tasks.BaseOptions(model_asset_path='models/'+name+'.task')}
+              if name=='face_landmarker': kwargs['output_face_blendshapes']=True
+              with cls.create_from_options(opt(**kwargs)) as d:
+                  d.detect(blank)
+                  report[name]='CPU inference on blank image succeeded'
+                  if name=='face_landmarker':
+                      r=requests.get('https://storage.googleapis.com/mediapipe-assets/portrait.jpg',timeout=45);r.raise_for_status()
+                      frame=cv2.imdecode(np.frombuffer(r.content,np.uint8),cv2.IMREAD_COLOR)
+                      image=mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB))
+                      result=d.detect(image)
+                      assert len(result.face_landmarks[0])==478 and len(result.face_blendshapes[0])==52
+                      report['face_sample']={'landmarks':478,'blendshapes':52}
+                      writer=cv2.VideoWriter('/tmp/face.mp4',cv2.VideoWriter_fourcc(*'mp4v'),15,(frame.shape[1],frame.shape[0]))
+                      for _ in range(15): writer.write(frame)
+                      writer.release()
+          Path('models/CPU_VALIDATION.json').write_text(json.dumps(report,indent=2))
+          PY
+          python studio/face_capture.py /tmp/face.mp4 models/face_landmarker.task /tmp/timeline.json
+      - name: Publish durable model pack
+        run: |
+          set -euo pipefail
+          (cd models && zip -qr ../mediapipe-cpu-models.zip .)
+          sha256sum mediapipe-cpu-models.zip > SHA256SUMS.txt
+          gh release create abl-mediapipe-cpu-20261129 mediapipe-cpu-models.zip SHA256SUMS.txt --title "MediaPipe CPU models for Au Bon Livre" --notes "Official Google model bytes verified against Apache-2.0 LiteRT Community mirrors; model cards and source revisions included. CPU smoke test included. Not a complete character rig." --target "$GITHUB_SHA" --latest=false
