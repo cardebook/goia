@@ -1,0 +1,32 @@
+name: ABL Real-ESRGAN general x4
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-realesrgan-general-v30.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch official weights
+        run: |
+          set -euo pipefail
+          mkdir packs
+          curl --fail --location --retry 3 'https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth' -o packs/RealESRGAN_x4plus.pth
+          test "$(stat -c %s packs/RealESRGAN_x4plus.pth)" = 67040989
+          curl --fail --location --retry 3 'https://raw.githubusercontent.com/xinntao/Real-ESRGAN/master/LICENSE' -o packs/LICENSE.txt
+          (cd packs; sha256sum RealESRGAN_x4plus.pth > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-realesrgan-general-v30
+          path: packs/
+          compression-level: 0
+      - name: Preserve permanently
+        run: |
+          gh release create abl-realesrgan-general-v30 packs/* --title 'ABL Real-ESRGAN general x4' --notes 'Unmodified official RealESRGAN_x4plus from xinntao/Real-ESRGAN v0.1.0, license retained, SHA-256 recorded. Used for general textures and illustrations; not a native image generator.' --latest=false
