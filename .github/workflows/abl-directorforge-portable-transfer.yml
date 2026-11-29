@@ -1,0 +1,67 @@
+name: ABL DirectorForge offline transfer
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-directorforge-portable-transfer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fetch existing verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir source parts
+          gh release download abl-directorforge-qwen3-vl-2b --dir source
+          cd source
+          echo '089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae  Qwen3VL-2B-Instruct-Q4_K_M.gguf' | sha256sum -c -
+          echo 'f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82  mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf' | sha256sum -c -
+          echo 'be7fb87c97c3319aa0736ce66cce2b42d517ae436f9fe5cd241cc6925bc3e4c7  llama-linux-x64.tar.gz' | sha256sum -c -
+          split -b 300M -d -a 2 Qwen3VL-2B-Instruct-Q4_K_M.gguf ../parts/model-
+          split -b 300M -d -a 2 mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf ../parts/vision-
+          cp llama-linux-x64.tar.gz PROVENANCE.json MODEL_CARD.md LICENSE-Apache-2.0.txt ../parts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: director-model-00
+          path: parts/model-00
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: director-model-01
+          path: parts/model-01
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: director-model-02
+          path: parts/model-02
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: director-model-03
+          path: parts/model-03
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: director-vision-00
+          path: parts/vision-00
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: director-vision-01
+          path: parts/vision-01
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: director-runtime
+          path: |
+            parts/llama-linux-x64.tar.gz
+            parts/PROVENANCE.json
+            parts/MODEL_CARD.md
+            parts/LICENSE-Apache-2.0.txt
+          compression-level: 0
