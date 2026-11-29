@@ -1,0 +1,103 @@
+name: FLUX Schnell quantized CPU pack
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-flux-gguf-v27.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  archive:
+    name: ${{ matrix.id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: flux-schnell-gguf
+            repo: second-state/FLUX.1-schnell-GGUF
+            license: apache-2.0
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MODEL_ID: ${{ matrix.id }}
+      MODEL_REPO: ${{ matrix.repo }}
+      MODEL_LICENSE: ${{ matrix.license }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'huggingface_hub>=0.27,<2' requests
+      - name: Fetch, verify and publish selected upstream weights
+        run: |
+          python - <<'PY'
+          import hashlib, os, re, json, pathlib, subprocess, requests
+          from huggingface_hub import HfApi, hf_hub_url
+          key,repo,license = [os.environ[k] for k in ('MODEL_ID','MODEL_REPO','MODEL_LICENSE')]
+          info=HfApi().model_info(repo, files_metadata=True, token=False)
+          if info.gated or info.private: raise RuntimeError('Model access requires authorization; not bypassing')
+          card=info.card_data.to_dict() if info.card_data else {}
+          if card.get('license') != license: raise RuntimeError(f'License differs from verified selection: {card.get("license")}')
+          revision=info.sha
+          def gh(*args): return subprocess.check_output(['gh',*args],text=True).strip()
+          tag=f'abl-{key}-{revision[:12]}'
+          def include(n):
+              low=n.lower()
+              if low.startswith(('readme','license','notice','copying')) or n=='.gitattributes': return True
+              if key=='flux-schnell-gguf': return n in ('flux1-schnell-Q4_0.gguf','ae.safetensors','clip_l.safetensors','t5xxl-Q4_K.gguf')
+              if key=='unirig': return n.startswith(('skeleton/','skin/')) and low.endswith(('.ckpt','.safetensors','.json','.yaml','.yml','.md','.txt'))
+              if key.startswith('controlnet'): return n in ('config.json','diffusion_pytorch_model.safetensors')
+              if '/' not in n: return n=='model_index.json'
+              if n.split('/')[0] not in ('transformer','unet','vae','text_encoder','text_encoder_2','tokenizer','tokenizer_2','scheduler','feature_extractor','image_encoder'): return False
+              if '.fp16.' in n or '.bf16.' in n or '.fp32.' in n: return False
+              return low.endswith(('.safetensors','.json','.txt','.model'))
+          selected=[s for s in info.siblings if include(s.rfilename)]
+          if not any(s.rfilename.endswith(('.safetensors','.ckpt','.gguf')) for s in selected): raise RuntimeError('No selected weights')
+          names={s.rfilename for s in selected}
+          if not {'flux1-schnell-Q4_0.gguf','ae.safetensors','clip_l.safetensors','t5xxl-Q4_K.gguf'} <= names: raise RuntimeError('Incomplete quantized FLUX pack')
+          if key=='unirig' and not all(any(n.startswith(p) and n.endswith('.ckpt') for n in names) for p in ('skeleton/','skin/')): raise RuntimeError('Incomplete rig checkpoints')
+          if key.startswith('controlnet') and not {'config.json','diffusion_pytorch_model.safetensors'} <= names: raise RuntimeError('Incomplete ControlNet')
+          if key in ('sdxl-base','flux-schnell') and not {'model_index.json','scheduler/scheduler_config.json','vae/config.json','text_encoder/config.json','text_encoder_2/config.json'} <= names: raise RuntimeError('Incomplete pipeline configs')
+          if key in ('sdxl-base','flux-schnell'):
+              for p in ('vae/','text_encoder/','text_encoder_2/', 'transformer/' if key=='flux-schnell' else 'unet/'):
+                  if not any(n.startswith(p) and n.endswith('.safetensors') for n in names): raise RuntimeError('Missing weights: '+p)
+          gh('release','create',tag,'--target',os.environ['GITHUB_SHA'],'--title',f'ABL {key} {revision[:12]}','--notes',f'Upstream: https://huggingface.co/{repo}/tree/{revision}. License: {license}. Original file paths and SHA-256 in manifest.json. Preserve upstream license and notices. No inference validation implied.','--draft')
+          manifest={'repo':repo,'revision':revision,'license':license,'files':[]}
+          for i,s in enumerate(selected):
+              n=s.rfilename
+              print('Downloading',n,s.size,flush=True)
+              total=0; full=hashlib.sha256(); parts=[]
+              with requests.get(hf_hub_url(repo,n,revision=revision),stream=True,timeout=(30,180)) as response:
+                  response.raise_for_status()
+                  f=None; part_hash=None; part_size=0
+                  def finish():
+                      global f
+                      f.close()
+                      gh('release','upload',tag,f.name)
+                      parts.append({'asset':f.name,'size':part_size,'sha256':part_hash.hexdigest()})
+                      pathlib.Path(f.name).unlink()
+                      f=None
+                  for chunk in response.iter_content(chunk_size=8*1024*1024):
+                      if not chunk: continue
+                      if f is None:
+                          f=open(f'f{i:03d}-p{len(parts):03d}.part','wb'); part_hash=hashlib.sha256();part_size=0
+                      f.write(chunk);part_hash.update(chunk);full.update(chunk);part_size+=len(chunk);total+=len(chunk)
+                      if part_size>=1500*1024*1024: finish()
+                  if f is not None: finish()
+              if total!=s.size: raise RuntimeError('Size mismatch '+n)
+              digest=full.hexdigest()
+              upstream=s.lfs.sha256 if s.lfs else None
+              if upstream and digest!=upstream: raise RuntimeError('LFS hash mismatch '+n)
+              manifest['files'].append({'path':n,'size':total,'sha256':digest,'upstream_sha256':upstream,'parts':parts})
+          pathlib.Path('manifest.json').write_text(json.dumps(manifest,indent=2))
+          gh('release','upload',tag,'manifest.json')
+          for filename,url in [('LICENSE-APACHE-2.0.txt','https://www.apache.org/licenses/LICENSE-2.0.txt'),('LICENSE-CLIP.txt','https://raw.githubusercontent.com/openai/CLIP/main/LICENSE')]:
+              r=requests.get(url,timeout=60);r.raise_for_status();pathlib.Path(filename).write_bytes(r.content);gh('release','upload',tag,filename)
+          assets=json.loads(gh('release','view',tag,'--json','assets'))['assets']
+          sizes={a['name']:a['size'] for a in assets}
+          assert all(sizes.get(p['asset'])==p['size'] for f in manifest['files'] for p in f['parts'])
+          gh('release','edit',tag,'--draft=false','--latest=false')
+          print('PUBLISHED',tag,flush=True)
+          PY
