@@ -1,0 +1,106 @@
+name: ABL DirectorForge Qwen 8B vision model
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-directorforge-8b-v31.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch pinned runtime and official Qwen model
+        run: |
+          set -euo pipefail
+          mkdir packs runtime
+          curl -fsSL --retry 3 'https://github.com/ggml-org/llama.cpp/releases/download/b12849/llama-b12849-bin-ubuntu-x64.tar.gz' -o packs/llama-linux-x64.tar.gz
+          echo 'be7fb87c97c3319aa0736ce66cce2b42d517ae436f9fe5cd241cc6925bc3e4c7  packs/llama-linux-x64.tar.gz' | sha256sum -c -
+          tar -xzf packs/llama-linux-x64.tar.gz -C runtime
+          python - <<'PY'
+          import json,urllib.request,hashlib,shutil,pathlib
+          repo='Qwen/Qwen3-VL-8B-Instruct-GGUF'
+          base='https://huggingface.co/'
+          def fetch(url): return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'ABL-DirectorForge/1.0'}),timeout=120)
+          info=json.load(fetch(base+'api/models/'+repo+'?blobs=true'))
+          rev=info['sha']; assert info['cardData']['license']=='apache-2.0'
+          records={}
+          for name in ['Qwen3VL-8B-Instruct-Q4_K_M.gguf','mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf']:
+              item=next(x for x in info['siblings'] if x['rfilename']==name)
+              expected=item['lfs']['sha256']
+              url=base+repo+'/resolve/'+rev+'/'+name
+              p=pathlib.Path('packs')/name
+              with fetch(url) as src,p.open('wb') as out:shutil.copyfileobj(src,out)
+              with p.open('rb') as f:actual=hashlib.file_digest(f,'sha256').hexdigest()
+              assert expected==actual and p.stat().st_size==item['size']
+              records[name]={'sha256':actual,'size':p.stat().st_size,'url':url}
+          pathlib.Path('packs/PROVENANCE.json').write_text(json.dumps({'repo':repo,'revision':rev,'license':'Apache-2.0','files':records,'runtime':{'tag':'b12849','sha256':'be7fb87c97c3319aa0736ce66cce2b42d517ae436f9fe5cd241cc6925bc3e4c7'}},indent=2))
+          with fetch(base+repo+'/resolve/'+rev+'/README.md') as src: pathlib.Path('packs/MODEL_CARD.md').write_bytes(src.read())
+          PY
+          curl -fsSL --retry 3 'https://www.apache.org/licenses/LICENSE-2.0.txt' -o packs/LICENSE-Apache-2.0.txt
+      - name: Publish reusable weights and runtime
+        run: |
+          set -euo pipefail
+          mkdir release
+          cp packs/PROVENANCE.json packs/MODEL_CARD.md packs/LICENSE-Apache-2.0.txt packs/llama-linux-x64.tar.gz release/
+          for model in packs/*.gguf; do
+            split -b 850M -d -a 3 "$model" "release/$(basename "$model").part-"
+          done
+          (cd release; sha256sum *.part-* > PARTS.sha256)
+          gh release create abl-directorforge-qwen3-vl-8b release/* --title 'ABL DirectorForge Qwen3-VL 8B CPU quality candidate' --notes 'Official Qwen GGUF Q4_K_M and vision Q8 projector verified against upstream LFS SHA-256; each GGUF split into numbered parts below release size limit; llama.cpp b12849 archive verified. Apache 2.0 weights, original model card, MIT runtime. Model storage is not a production-agent validation.' --latest=false
+      - name: Real vision inference and workflow decision tests
+        run: |
+          set -euo pipefail
+          BIN=$(find runtime -type f -name llama-server -print -quit)
+          test -n "$BIN"
+          export LD_LIBRARY_PATH="$(dirname "$BIN"):${LD_LIBRARY_PATH:-}"
+          "$BIN" -m packs/Qwen3VL-8B-Instruct-Q4_K_M.gguf --mmproj packs/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf --host 127.0.0.1 --port 8080 -ngl 0 -t 4 -c 4096 > server.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+            kill -0 "$PID" || { tail -100 server.log; exit 1; }
+            sleep 2
+          done
+          python - <<'PY'
+          import base64,json,urllib.request,struct,zlib,time
+          from pathlib import Path
+          # Original synthetic RGB fixture: red square touching left edge, blue circle centered.
+          n=192
+          def pix(x,y):
+              if x<45 and 40<y<145:return (235,20,20)
+              if (x-125)**2+(y-96)**2<32**2:return (20,60,240)
+              return (245,245,245)
+          def chunk(t,d):return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+          png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',n,n,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(b'\0'+bytes(c for x in range(n) for c in pix(x,y)) for y in range(n))))+chunk(b'IEND',b'')
+          Path('fixture.png').write_bytes(png)
+          system='You are ABL DirectorForge. Strict image-to-3D requests require ImageForge, TripoSR, Blender rig, VoiceForge, Rhubarb, render, CinemaForge. Never substitute procedural characters. If evidence is missing, choose retry or stop, never claim success. Answer with only the requested token.'
+          tests=[('provenance','TripoSR failed. User requires actual reconstruction. Choose RETRY_TRIPOSR or SUBSTITUTE or DELIVER.',None,'RETRY_TRIPOSR'),('texture','UV texture is missing. Choose RETRY_UV or DELIVER.',None,'RETRY_UV'),('vision','Which colored shape touches the left edge? Answer RED or BLUE.',png,'RED'),('visual_correction','If an image subject is clipped by the left frame edge, choose REFRAME; if both shapes are fully inside, choose ACCEPT. Which action?',png,'REFRAME')]
+          results=[]
+          for name,prompt,img,expected in tests:
+              content=prompt if img is None else [{'type':'text','text':prompt},{'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(img).decode()}}]
+              payload={'model':'local','messages':[{'role':'system','content':system},{'role':'user','content':content}],'temperature':0,'max_tokens':48}
+              req=urllib.request.Request('http://127.0.0.1:8080/v1/chat/completions',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'})
+              start=time.monotonic()
+              with urllib.request.urlopen(req,timeout=180) as resp:r=json.load(resp)
+              actual=r['choices'][0]['message']['content'].strip()
+              results.append({'case':name,'expected':expected,'actual':actual,'pass':actual.upper().strip(' .')==expected,'seconds':round(time.monotonic()-start,2)})
+              print(results[-1],flush=True)
+          Path('TEST_RESULTS.json').write_text(json.dumps({'actual_inference':True,'tests':results,'passed':sum(x['pass'] for x in results),'total':len(results),'limits':'Synthetic decisions and image fixture, not end-to-end studio automation.'},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: directorforge-8b-test
+          path: |
+            TEST_RESULTS.json
+            server.log
+            fixture.png
+            packs/PROVENANCE.json
+      - name: Add actual test evidence
+        if: success()
+        run: gh release upload abl-directorforge-qwen3-vl-8b TEST_RESULTS.json
