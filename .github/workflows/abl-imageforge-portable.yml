@@ -1,0 +1,38 @@
+name: ABL ImageForge portable CPU
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-imageforge-portable.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch and verify exact tested upstream binary
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1043-3be2378/sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64.zip' -o imageforge-multicpu-linux-x64.zip
+          echo '01e1c773c1bc2a6276952f6dbd13294e58b7255c659b4a770086934c4e8fad3a  imageforge-multicpu-linux-x64.zip' | sha256sum -c -
+          unzip -tq imageforge-multicpu-linux-x64.zip
+          unzip -q imageforge-multicpu-linux-x64.zip -d runtime
+          executable=$(find runtime -type f -name sd-cli -print -quit)
+          test -n "$executable"
+          chmod +x "$executable"
+          LD_LIBRARY_PATH="$(dirname "$executable")" "$executable" --version
+          sha256sum imageforge-multicpu-linux-x64.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-imageforge-portable
+          path: |
+            imageforge-multicpu-linux-x64.zip
+            SHA256SUMS.txt
+          compression-level: 0
+      - name: Publish durable runtime
+        run: |
+          gh release create abl-imageforge-multicpu-3be2378 imageforge-multicpu-linux-x64.zip SHA256SUMS.txt --title 'ABL ImageForge stable-diffusion.cpp multi-CPU Linux x86-64' --notes 'Exact official leejet/stable-diffusion.cpp archive master-1043-3be2378 (Ubuntu 24.04), upstream SHA-256 verified. Preserve bundled licenses and shared libraries. This archive was used to generate a portrait locally in ABL; check CPU/glibc compatibility each session.' --latest=false
