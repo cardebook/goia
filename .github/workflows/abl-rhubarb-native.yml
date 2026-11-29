@@ -1,0 +1,50 @@
+name: ABL Rhubarb native Linux
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-rhubarb-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch and exercise official Rhubarb
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/v1.14.0/Rhubarb-Lip-Sync-1.14.0-Linux.zip' -o rhubarb-linux-1.14.0.zip
+          test "$(stat -c %s rhubarb-linux-1.14.0.zip)" = 87225003
+          unzip -tq rhubarb-linux-1.14.0.zip
+          unzip -q rhubarb-linux-1.14.0.zip -d runtime
+          executable=$(find runtime -type f -name rhubarb -print -quit)
+          test -n "$executable"
+          chmod +x "$executable"
+          "$executable" --version
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng
+          espeak-ng -v fr -w demo.wav 'Bonjour, ravi de vous rencontrer.'
+          "$executable" -r phonetic -f json -o cues.json demo.wav
+          python - <<'PY'
+          import json
+          cues=json.load(open('cues.json'))
+          assert len(cues['mouthCues'])>2
+          assert all(x['value'] in 'ABCDEFGHX' and x['end']>x['start'] for x in cues['mouthCues'])
+          print('Valid cues:',len(cues['mouthCues']))
+          PY
+          sha256sum rhubarb-linux-1.14.0.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-rhubarb-native
+          path: |
+            rhubarb-linux-1.14.0.zip
+            SHA256SUMS.txt
+            cues.json
+          compression-level: 0
+      - name: Publish durable runtime
+        run: |
+          gh release create abl-rhubarb-native-linux-1.14.0 rhubarb-linux-1.14.0.zip SHA256SUMS.txt cues.json --title 'ABL Rhubarb native 1.14.0 Linux x64' --notes 'Unmodified upstream Rhubarb Lip Sync archive from DanielSWolf/rhubarb-lip-sync v1.14.0. Preserve original bundled licenses. Phonetic mode smoke tested with synthetic French audio, not a proof of accurate French alignment.' --latest=false
