@@ -1,0 +1,38 @@
+name: Sopro public weights
+on:
+  push:
+    paths:
+      - '.github/workflows/sopro-weights.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download official public weights
+        run: |
+          python -m pip install huggingface_hub
+          python - <<'PY'
+          from huggingface_hub import snapshot_download, HfApi
+          from pathlib import Path
+          import hashlib, json
+          repo='samuel-vitorino/sopro-v2-turbo'
+          rev=HfApi().model_info(repo).sha
+          p=Path(snapshot_download(repo, revision=rev, local_dir='sopro-weights'))
+          files={str(f.relative_to(p)):hashlib.file_digest(f.open('rb'),'sha256').hexdigest() for f in p.rglob('*') if f.is_file() and '.cache' not in f.parts}
+          (p/'PROVENANCE.json').write_text(json.dumps({'repo':repo,'revision':rev,'sha256':files},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sopro-v2-turbo-public-weights
+          path: |
+            sopro-weights/
+            !sopro-weights/.cache/**
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
