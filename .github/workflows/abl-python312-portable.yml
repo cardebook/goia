@@ -1,0 +1,38 @@
+name: ABL portable Python 3.12
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-python312-portable.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch and verify official portable Python
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz' -o python312-linux-x64.tar.gz
+          echo '6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461  python312-linux-x64.tar.gz' | sha256sum -c -
+          mkdir portable
+          tar -xzf python312-linux-x64.tar.gz -C portable
+          portable/python/bin/python3.12 -VV
+          portable/python/bin/python3.12 -m venv smoke
+          smoke/bin/python -m pip --version
+          smoke/bin/python -c 'import ssl, sqlite3, ctypes, sys; assert sys.version_info[:2] == (3,12)'
+          sha256sum python312-linux-x64.tar.gz > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-python312-portable
+          path: |
+            python312-linux-x64.tar.gz
+            SHA256SUMS.txt
+          compression-level: 0
+      - name: Preserve permanently
+        run: |
+          gh release create abl-python312-linux-x64-20261124 python312-linux-x64.tar.gz SHA256SUMS.txt --title 'ABL portable CPython 3.12.16 Linux x86-64' --notes 'Unmodified Astral python-build-standalone install_only archive, official SHA-256 verified. Python and bundled dependencies retain upstream licenses. Tested interpreter, venv, pip, SSL, SQLite and ctypes.' --latest=false
