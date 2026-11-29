@@ -52,6 +52,13 @@ jobs:
               manifest.append({'filename':filename,'repo':repo,'revision':info.sha,'official_reference':official,'official_sha256':official_digest,'byte_identical_to_direct_google':digest==official_digest,'sha256':digest,'size':src.stat().st_size})
           (root/'manifest.json').write_text(json.dumps(manifest,indent=2))
           PY
+      - name: Publish durable model pack
+        run: |
+          set -euo pipefail
+          (cd models && zip -qr ../mediapipe-cpu-models.zip .)
+          sha256sum mediapipe-cpu-models.zip > SHA256SUMS.txt
+          gh release create abl-mediapipe-cpu-20261129 mediapipe-cpu-models.zip SHA256SUMS.txt --title "MediaPipe CPU models for Au Bon Livre" --notes "Apache-2.0 LiteRT Community model bundles verified against pinned upstream LFS hashes; direct Google comparison and model cards included. Inference validation tracked separately." --target "$GITHUB_SHA" --latest=false
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libgles2 libglx0
       - name: Real CPU model inference on public sample
         run: |
           python - <<'PY'
@@ -79,9 +86,5 @@ jobs:
           Path('models/CPU_VALIDATION.json').write_text(json.dumps(report,indent=2))
           PY
           python studio/face_capture.py /tmp/face.mp4 models/face_landmarker.task /tmp/timeline.json
-      - name: Publish durable model pack
-        run: |
-          set -euo pipefail
-          (cd models && zip -qr ../mediapipe-cpu-models.zip .)
-          sha256sum mediapipe-cpu-models.zip > SHA256SUMS.txt
-          gh release create abl-mediapipe-cpu-20261129 mediapipe-cpu-models.zip SHA256SUMS.txt --title "MediaPipe CPU models for Au Bon Livre" --notes "Apache-2.0 LiteRT Community model bundles verified against their pinned upstream LFS hashes; direct Google comparison recorded, model cards and source revisions included. CPU smoke test included. Not a complete character rig." --target "$GITHUB_SHA" --latest=false
+      - name: Attach CPU validation report
+        run: gh release upload abl-mediapipe-cpu-20261129 models/CPU_VALIDATION.json
