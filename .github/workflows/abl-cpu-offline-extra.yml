@@ -1,0 +1,23 @@
+name: ABL CPU offline extra
+on:
+  push:
+    branches: [abl-cpu-offline-extra-20261130]
+    paths: ['.github/workflows/abl-cpu-offline-extra.yml']
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and verify public upscaler
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/cardebook/goia/releases/download/abl-realesrgan-anime-v29/RealESRGAN_x4plus_anime_6B.pth -o RealESRGAN_x4plus_anime_6B.pth
+          echo "f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da  RealESRGAN_x4plus_anime_6B.pth" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-anime-upscaler
+          path: RealESRGAN_x4plus_anime_6B.pth
+          if-no-files-found: error
+          retention-days: 7
