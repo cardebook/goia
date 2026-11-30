@@ -1,0 +1,64 @@
+name: ABL MusicForge ACE-Step CPU retry
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-musicforge-ace-v33-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  music:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OMP_NUM_THREADS: 4
+      OPENBLAS_NUM_THREADS: 4
+    steps:
+      - name: Restore verified release
+        run: |
+          set -euo pipefail
+          mkdir source models runtime test
+          gh release download abl-musicforge-ace15-cpu-v33 --dir source
+          (cd source; sha256sum -c PARTS.sha256; sha256sum -c RUNTIME.sha256)
+          python - <<'PY'
+          import json,hashlib,shutil,pathlib
+          p=json.load(open('source/PROVENANCE.json'))
+          for name,info in p['files'].items():
+              f=pathlib.Path('models')/name
+              with f.open('wb') as out:
+                  for src in sorted(pathlib.Path('source').glob(name+'.part-*')):
+                      with src.open('rb') as r:shutil.copyfileobj(r,out)
+              with f.open('rb') as r:assert hashlib.file_digest(r,'sha256').hexdigest()==info['sha256']
+          PY
+          tar -xzf source/ace-cpu-linux-x64.tar.gz -C runtime
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libopenblas0
+      - name: Actual CPU inference
+        run: |
+          set -euo pipefail
+          ROOT="$PWD"
+          cd test
+          cat > request.json <<'JSON'
+          {"caption":"Original cheerful instrumental cinematic animation score, pizzicato strings, gentle piano, woodwinds, playful marimba, no vocals, warm ending","lyrics":"[Instrumental]","duration":10,"bpm":100,"keyscale":"C major","timesignature":"4","vocal_language":"unknown","seed":3301,"task_type":"text2music","lm_model":"acestep-5Hz-lm-0.6B-Q8_0.gguf","synth_model":"acestep-v15-turbo-Q4_K_M.gguf","output_format":"wav16","inference_steps":8,"use_cot_caption":false}
+          JSON
+          "$ROOT/runtime/ace-lm" --models "$ROOT/models" --request request.json --device CPU > lm.log 2>&1 || { tail -60 lm.log; exit 1; }
+          "$ROOT/runtime/ace-synth" --models "$ROOT/models" --request request0.json --device CPU --vae-chunk 256 --vae-overlap 32 > synth.log 2>&1 || { tail -60 synth.log; exit 1; }
+          python - <<'PY'
+          import json,wave,pathlib,array,math
+          p=next(pathlib.Path('.').glob('*.wav'))
+          with wave.open(str(p),'rb') as w:
+              sr=w.getframerate();n=w.getnframes();ch=w.getnchannels();width=w.getsampwidth();a=array.array('h',w.readframes(n))
+          rms=math.sqrt(sum(x*x for x in a)/len(a))
+          assert sr==48000 and ch==2 and width==2 and 9<=n/sr<=11 and rms>20
+          pathlib.Path('TEST_RESULTS.json').write_text(json.dumps({'inference':'ACE-Step actual LM + DiT + VAE CPU','seconds':n/sr,'sample_rate':sr,'channels':ch,'rms':rms,'peak':max(map(abs,a)),'file':p.name},indent=2))
+          print(pathlib.Path('TEST_RESULTS.json').read_text())
+          p.rename('music_demo.wav')
+          PY
+          gh release upload abl-musicforge-ace15-cpu-v33 music_demo.wav TEST_RESULTS.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: musicforge-cpu-retry
+          path: test/
