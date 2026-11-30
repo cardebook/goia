@@ -1,0 +1,50 @@
+--- a/skills/animation-studio/SKILL.md
++++ b/skills/animation-studio/SKILL.md
+@@ -4,4 +4,13 @@
+ ---
+ # Au Bon Livre Animation — studio modulaire V13
++
++## V34 — opérations 3D CPU
++
++Pour créer un décor procédural, nettoyer un GLB ou lancer la chaîne TripoSR →
++Blender, utiliser `director-forge/forge3d.py` et lire
++`director-forge/V34_CPU_3D.md` ainsi que `VALIDATION_V34.json`. L'API locale
++V33 accepte les tâches 3D typées. Les scènes de parc, rue et western sont des
++bases génériques ; la qualité des modèles reconstruits reste à contrôler.
++Stable Fast 3D est une passerelle expérimentale non testée avec les poids.
+ 
+ Le moteur original Rigby2D 0.6.1 reste la base. Ce plugin orchestre les outils locaux et les fichiers de la bibliothèque ; il ne fournit pas de processus permanent, ni de stockage privé supplémentaire, ni d'accès automatique au studio distant. Ne jamais annoncer une exécution qui n'a pas eu lieu.
+--- a/skills/director-forge/SKILL.md
++++ b/skills/director-forge/SKILL.md
+@@ -1,6 +1,30 @@
+ ---
+ name: director-forge
+-description: "DirectorForge V32 : planification locale en langage naturel, production 2D parlante avec Qwen3-VL et MediaPipe, contrôles et corrections, API de tâches et mémoire privée; workflow strict 3D V31 conservé."
++description: "DirectorForge V34 : orchestration locale CPU 2D et 3D, TripoSR, nettoyage de maillage, décors Blender procéduraux, musique et API de tâches ; limites et modèles séparés documentés."
+ ---
++
++# V34 — 3D CPU, nettoyage et décors Blender
++
++Lire `V34_CPU_3D.md` et `VALIDATION_V34.json` pour les commandes, preuves et
++limites. `forge3d.py` pilote des tâches typées : `environment`,
++`mesh_cleanup`, `image_to_3d`. Blender effectue réellement les opérations sur
++CPU ; le parcours TripoSR utilise son Python, ses poids et son code séparés et
++vérifiés, sans téléchargement implicite. Les requêtes textuelles simples de
++décor parc/rue/western peuvent passer par `music_director.py`. L'API locale
++`studio_api.py` accepte aussi ces tâches sous `{"task": {...}}` et expose les
++résultats vérifiés ; les requêtes `{"request": "..."}` V33 restent valides.
++L'option TripoSR `"texture":true` cuit une texture UV en CPU avec EGL logiciel
++quand ses dépendances sont présentes ; elle ne doit pas être confondue avec
++une amélioration garantie de la forme ou de l'anatomie.
++
++Les décors sont procéduraux et génériques, le plan repose sur des règles : ne
++pas les présenter comme une reconstitution d'un lieu réel, ni comme une scène
++créée librement par Qwen. Le nettoyage ne refait ni le visage ni les détails
++absents et refuse les rigs ; conserver le modèle initial et vérifier l'aperçu.
++Le lissage peut faire perdre des détails. Pas de montage, rig ou animation
++autonome 3D généralisée, pas de qualité cinéma garantie. Stable Fast 3D :
++adaptateur expérimental séparé et non validé de bout en bout, modèle à accès
++conditionnel, licence Stability et ressources non incluses. TRELLIS n'est pas
++un moteur CPU intégré ici ; Hunyuan3D 2.0 a une restriction territoriale UE.
+ 
+ # V33 — MusicForge, extension musicale locale

@@ -1,0 +1,60 @@
+{
+  "version": "V34 CPU",
+  "date": "2026-11-30",
+  "execution": "Linux x86-64, Blender 4.3.2, Cycles CPU, TripoSR CPU, 2 threads, EGL llvmpipe software",
+  "actual_textured_reconstruction": {
+    "input": "Essai_Image_CPU_Renard.png",
+    "resolution": 128,
+    "texture_resolution": 512,
+    "backend": "TripoSR officiel",
+    "seconds_total": 46.84,
+    "seconds_generation": 39.06,
+    "source_glb_sha256": "e7317b4f2e095003b9bf23ecf26df66e3a67aeae55ff8d662be04d2d1c210c3c",
+    "output_glb_sha256": "0e623d7a96450e26e2c0a82c4e7dccff124cc0571f9798cb00c5a89994c08cec",
+    "before": {
+      "objects": 1,
+      "vertices": 24543,
+      "faces": 30200,
+      "boundary_edges": 17344,
+      "nonmanifold_edges": 17344,
+      "uv_layers": 1,
+      "materials": 1
+    },
+    "after": {
+      "objects": 1,
+      "vertices": 15094,
+      "faces": 30194,
+      "boundary_edges": 4,
+      "nonmanifold_edges": 4,
+      "uv_layers": 1,
+      "materials": 1
+    },
+    "embedded_images_checked_before_and_after": 1,
+    "visual_result": "Forme et anatomie encore approximatives ; pas un rendu professionnel."
+  },
+  "environment": {
+    "preset": "western procédural",
+    "device": "CPU",
+    "seconds_total": 12.21,
+    "glb_sha256": "23bd7e298e7f9ae15d4213c078733abe83cab4617fb67c565ee1742996b4e551",
+    "visual_result": "Décor de base générique ; pas une reconstitution ni un décor cinéma."
+  },
+  "optional_sf3d": "Adaptateur uniquement ; aucun modèle ou génération testé dans cet environnement",
+  "trellis": "Non implémenté en CPU",
+  "limitations": [
+    "Pas de rig ou animation 3D autonome générale",
+    "Lissage et soudure peuvent modifier la géométrie",
+    "Les matériaux de texture sont simplifiés",
+    "Configuration et poids locaux requis",
+    "Les contrôles techniques ne certifient pas la qualité artistique"
+  ],
+  "verification": {
+    "director_suite_executed": 30,
+    "passed": 27,
+    "skipped": 3,
+    "skipped_reason": "Ancienne fixture écureuil indisponible dans cet environnement",
+    "triposr_checks_passed": 2,
+    "cpu_texture_end_to_end": "réussi, Blender et GLB contrôlés",
+    "sf3d_end_to_end": "non testé"
+  }
+}
