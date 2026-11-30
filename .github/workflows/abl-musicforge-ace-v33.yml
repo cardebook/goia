@@ -1,0 +1,100 @@
+name: ABL MusicForge ACE-Step CPU
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-musicforge-ace-v33.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  music:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OMP_NUM_THREADS: 4
+      OPENBLAS_NUM_THREADS: 4
+    steps:
+      - name: Fetch and verify MIT GGUF weights
+        run: |
+          set -euo pipefail
+          mkdir models release
+          python - <<'PY'
+          import json,urllib.request,hashlib,shutil,pathlib
+          repo='Serveurperso/ACE-Step-1.5-GGUF'
+          base='https://huggingface.co/'
+          def fetch(url): return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'ABL-MusicForge/1.0'}),timeout=180)
+          info=json.load(fetch(base+'api/models/'+repo+'?blobs=true'))
+          assert info['cardData']['license']=='mit'
+          rev=info['sha']; records={}
+          for name in ['acestep-5Hz-lm-0.6B-Q8_0.gguf','Qwen3-Embedding-0.6B-Q8_0.gguf','acestep-v15-turbo-Q4_K_M.gguf','vae-BF16.gguf']:
+              item=next(x for x in info['siblings'] if x['rfilename']==name)
+              url=base+repo+'/resolve/'+rev+'/'+name
+              p=pathlib.Path('models')/name
+              with fetch(url) as src,p.open('wb') as out:shutil.copyfileobj(src,out)
+              with p.open('rb') as f:actual=hashlib.file_digest(f,'sha256').hexdigest()
+              assert actual==item['lfs']['sha256'] and p.stat().st_size==item['size']
+              records[name]={'sha256':actual,'size':p.stat().st_size,'url':url}
+              print(name,actual,p.stat().st_size,flush=True)
+          pathlib.Path('release/PROVENANCE.json').write_text(json.dumps({'repo':repo,'revision':rev,'license':'MIT','files':records,'runtime_commit':'973517be024ff8b6bbd50e0adc9e308ab2ed71b3'},indent=2))
+          with fetch(base+repo+'/resolve/'+rev+'/README.md') as src: pathlib.Path('release/MODEL_CARD.md').write_bytes(src.read())
+          with fetch('https://huggingface.co/ACE-Step/Ace-Step1.5/raw/main/README.md') as src: pathlib.Path('release/UPSTREAM_MODEL_CARD.md').write_bytes(src.read())
+          PY
+          for p in models/*.gguf; do split -b 750M -d -a 3 "$p" "release/$(basename "$p").part-"; done
+          (cd release; sha256sum *.part-* > PARTS.sha256)
+          gh release create abl-musicforge-ace15-cpu-v33 release/* --title 'ABL MusicForge ACE-Step 1.5 portable CPU models' --notes 'MIT model card: community GGUF conversions of ACE-Step 1.5. Exact upstream revision and original SHA256 verified; split parts hashed. CPU runtime and inference evidence added separately.' --latest=false
+      - name: Compile pinned native backend
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/ServeurpersoCom/acestep.cpp.git engine
+          git -C engine checkout 973517be024ff8b6bbd50e0adc9e308ab2ed71b3
+          git -C engine submodule update --init --recursive
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libopenblas-dev
+          cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_BLAS=ON -DBUILD_SHARED_LIBS=OFF
+          cmake --build engine/build --target ace-lm ace-synth -j 4
+          mkdir runtime
+          cp engine/build/ace-lm engine/build/ace-synth runtime/
+          cp engine/LICENSE runtime/LICENSE-acestep.txt
+          cp engine/ggml/LICENSE runtime/LICENSE-ggml.txt
+          cp engine/docs/ARCHITECTURE.md runtime/
+          ldd runtime/ace-synth
+          tar -czf release/ace-cpu-linux-x64.tar.gz -C runtime .
+          (cd release; sha256sum ace-cpu-linux-x64.tar.gz > RUNTIME.sha256)
+          gh release upload abl-musicforge-ace15-cpu-v33 release/ace-cpu-linux-x64.tar.gz release/RUNTIME.sha256
+      - name: Actual text to music CPU inference
+        run: |
+          set -euo pipefail
+          ROOT="$PWD"
+          mkdir test
+          cd test
+          cat > request.json <<'JSON'
+          {"caption":"Original cheerful instrumental cinematic animation score, pizzicato strings, gentle piano, woodwinds, playful marimba, no vocals, warm ending","lyrics":"[Instrumental]","duration":10,"bpm":100,"keyscale":"C major","timesignature":"4","vocal_language":"unknown","seed":3301,"task_type":"text2music","lm_model":"acestep-5Hz-lm-0.6B-Q8_0","synth_model":"acestep-v15-turbo-Q4_K_M","output_format":"wav16","inference_steps":8,"use_cot_caption":false}
+          JSON
+          "$ROOT/runtime/ace-lm" --models "$ROOT/models" --request request.json --device CPU > lm.log 2>&1
+          "$ROOT/runtime/ace-synth" --models "$ROOT/models" --request request0.json --device CPU --vae-chunk 256 --vae-overlap 32 > synth.log 2>&1
+          python - <<'PY'
+          import json,wave,pathlib,array,math
+          p=next(pathlib.Path('.').glob('*.wav'))
+          with wave.open(str(p),'rb') as w:
+              sr=w.getframerate();n=w.getnframes();ch=w.getnchannels();width=w.getsampwidth();a=array.array('h',w.readframes(n))
+          rms=math.sqrt(sum(x*x for x in a)/len(a))
+          assert sr==48000 and ch==2 and width==2 and 9<=n/sr<=11 and rms>20
+          pathlib.Path('TEST_RESULTS.json').write_text(json.dumps({'inference':'ACE-Step actual LM + DiT + VAE CPU','seconds':n/sr,'sample_rate':sr,'channels':ch,'rms':rms,'peak':max(map(abs,a)),'file':p.name},indent=2))
+          print(pathlib.Path('TEST_RESULTS.json').read_text())
+          p.rename('music_demo.wav')
+          PY
+          gh release upload abl-musicforge-ace15-cpu-v33 test-dummy 2>/dev/null || true
+          gh release upload abl-musicforge-ace15-cpu-v33 music_demo.wav TEST_RESULTS.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: musicforge-cpu-test
+          path: |
+            release/PROVENANCE.json
+            release/RUNTIME.sha256
+            release/ace-cpu-linux-x64.tar.gz
+            test/*.json
+            test/*.wav
+            test/*.log
