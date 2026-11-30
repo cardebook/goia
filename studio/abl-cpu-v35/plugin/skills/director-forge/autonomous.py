@@ -86,6 +86,10 @@ class Project:
             binary=(root/load(root/'ABL_RUNTIME.json')['relative_executable']).resolve()
             if not binary.is_relative_to(root) or not binary.is_file():raise ValueError('Runtime ImageForge restauré invalide')
             self.cfg['sd_cli']=str(binary)
+    def ensure_rigby(self):
+        root=self.p('rigby_studio')
+        if self.cfg.get('auto_restore_cpu',True) and not all((root/p).is_file() for p in ('moteur/bin/rigby.js','modules/abl.py','modules/render_range.mjs')):
+            self.run('restore_rigby',self.py('model-vault','cpu_vault.py','rigby',root),self.root/'model_vault',3600)
     def check(self):
         for a in self.artifacts.values():
             p=(self.root/a['path']).resolve()
@@ -146,6 +150,7 @@ class Project:
         if sec-last>1e-6:rows.append({'start':last,'end':sec,'value':'X'})
         save(c,d);self.accept('rhubarb',cues=c);return c
     def rig(self,hd,cues,n):
+        self.ensure_rigby()
         from PIL import Image,ImageDraw
         import importlib.util
         from portrait_calibration import prepare,validate_boxes
@@ -175,6 +180,7 @@ class Project:
                 if 'STOP' in str(e):raise
         raise ValueError('No acceptable facial rig')
     def render(self,rig,out,n,width,preview,f):
+        self.ensure_rigby()
         args=[sys.executable,self.p('rigby_studio')/'modules/abl.py','render',rig,out,'--fps',str(FPS),'--width',str(width),'--end',str(n),'--crf','15']
         if preview:args+=['--preview']
         self.run('rigby_preview' if preview else 'rigby_render',args,f,900)

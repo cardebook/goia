@@ -136,6 +136,27 @@ def restore_triposr_source(directory):
         ensure_file(source_url('vendor/TripoSR/' + entry['path']), target, entry['sha256'], entry['size'])
     return directory
 
+def rigby_manifest():
+    return json.loads((HERE / 'RIGBY_SOURCE.json').read_text(encoding='utf-8'))
+
+def rigby_url(path):
+    commit = rigby_manifest()['commit']
+    return 'https://raw.githubusercontent.com/cardebook/goia/' + commit + '/studio/abl-cpu-v35/rigby/' + path
+
+def restore_rigby(directory):
+    directory = Path(directory).resolve()
+    entries = rigby_manifest()['files']
+    for entry in entries:
+        rel = safe_relative(entry['path'])
+        if not directory.joinpath(*rel.parts).resolve().is_relative_to(directory):
+            raise ValueError('Chemin Rigby hors du dossier de destination')
+    def one(entry):
+        rel = safe_relative(entry['path'])
+        ensure_file(rigby_url(entry['path']), directory.joinpath(*rel.parts), entry['sha256'], entry['size'])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(one, entries))
+    return directory
+
 def pypi_wheel_url(item):
     filename = item['filename']
     project, version = filename.split('-')[:2]
@@ -244,12 +265,13 @@ def setup_moss(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('model', choices=('triposr', 'dreamshaper', 'moss', 'triposr-source', 'triposr-wheels', 'moss-wheels', 'setup-triposr', 'setup-moss'))
+    parser.add_argument('model', choices=('triposr', 'dreamshaper', 'moss', 'triposr-source', 'triposr-wheels', 'moss-wheels', 'setup-triposr', 'setup-moss', 'rigby'))
     parser.add_argument('destination', type=Path)
     args = parser.parse_args()
     result = {'triposr': restore_triposr, 'dreamshaper': restore_dreamshaper, 'moss': restore_moss,
               'triposr-source': restore_triposr_source, 'triposr-wheels': restore_triposr_wheels,
-              'moss-wheels': restore_moss_wheels, 'setup-triposr': setup_triposr, 'setup-moss': setup_moss}[args.model](args.destination)
+              'moss-wheels': restore_moss_wheels, 'setup-triposr': setup_triposr, 'setup-moss': setup_moss,
+              'rigby': restore_rigby}[args.model](args.destination)
     print('Modèle vérifié et disponible :', result)
 
 if __name__ == '__main__':

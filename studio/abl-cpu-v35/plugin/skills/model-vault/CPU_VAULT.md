@@ -12,6 +12,7 @@ et de l'espace disque sont nécessaires au premier usage.
 python skills/model-vault/cpu_vault.py triposr DOSSIER_POIDS_TRIPOSR
 python skills/model-vault/cpu_vault.py dreamshaper CHEMIN/dreamshaper.gguf
 python skills/model-vault/cpu_vault.py moss DOSSIER_MODELES_MOSS
+python skills/model-vault/cpu_vault.py rigby DOSSIER_STUDIO_RIGBY
 ```
 
 TripoSR (MIT, ~1,68 Go) et DreamShaper (CreativeML OpenRAIL-M et conditions du
@@ -50,9 +51,16 @@ poids manquants après validation de la demande. Mettre `auto_restore_cpu` à
 `false` dans la configuration DirectorForge ou utiliser `--no-auto-restore`
 avec MOSS pour travailler sans téléchargement automatique.
 
+Le moteur Rigby2D 0.6.1 et les passerelles principales de rendu CPU sont
+également préservés sur GitHub. `rigby` restaure 78 fichiers vérifiés dans
+`rigby_studio`, et le Director les récupère si nécessaire avant les étapes de
+rig et de rendu. Node.js et FFmpeg doivent être installés. Les anciennes
+productions, les décors et les autres modules optionnels ne sont pas compris
+dans cette copie du moteur ; conserver leurs fichiers d'origine.
+
 GitHub contient également les releases vérifiées déjà indiquées dans
 `MODELS.json`, notamment le runtime ImageForge et plusieurs autres modèles.
-Certaines ressources historiques, dont des packs Rigby et Supertonic, ne sont
+Certaines ressources historiques, dont les modules optionnels Rigby et Supertonic, ne sont
 pas encore couvertes par cette nouvelle restauration : conserver leurs copies
 et ne pas annoncer une migration complète de tous les composants. Les autres
 compétences, les projets et les données personnelles restent inchangés.

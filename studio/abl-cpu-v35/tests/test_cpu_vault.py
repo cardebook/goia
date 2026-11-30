@@ -189,5 +189,28 @@ class VaultTest(unittest.TestCase):
         self.assertEqual(project.run.call_args.args[0], 'restore_image_runtime')
         self.assertEqual(project.cfg['sd_cli'], str(self.root/'runtime/sd-cli'))
 
+    def test_restore_rigby_engine_and_reject_escape(self):
+        manifest = {'commit':'a'*40, 'files':[{'path':'moteur/core.js', 'sha256':self.sha, 'size':len(self.data)}]}
+        with mock.patch.object(self.vault, 'rigby_manifest', return_value=manifest), \
+             mock.patch.object(self.vault, 'rigby_url', return_value=self.src.as_uri()):
+            self.vault.restore_rigby(self.root / 'rigby')
+        self.assertEqual((self.root/'rigby/moteur/core.js').read_bytes(), self.data)
+        manifest['files'][0]['path'] = '../escape'
+        with mock.patch.object(self.vault, 'rigby_manifest', return_value=manifest):
+            with self.assertRaises(ValueError):
+                self.vault.restore_rigby(self.root/'other')
+
+    def test_director_restores_rigby_if_missing(self):
+        path = SCRIPT.parent.parent / 'director-forge' / 'autonomous.py'
+        spec = importlib.util.spec_from_file_location('autonomous', path)
+        director = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(director)
+        project = director.Project.__new__(director.Project)
+        project.root = self.root
+        project.cfg = {'skills_root': str(SCRIPT.parent.parent), 'rigby_studio': str(self.root/'rigby')}
+        project.run = mock.Mock()
+        project.ensure_rigby()
+        self.assertEqual(project.run.call_args.args[0], 'restore_rigby')
+
 if __name__ == '__main__':
     unittest.main()

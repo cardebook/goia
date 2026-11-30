@@ -1,19 +1,20 @@
 --- a/skills/model-vault/SKILL.md
 +++ b/skills/model-vault/SKILL.md
-@@ -4,0 +5,10 @@
+@@ -4,0 +5,11 @@
 +# V35 — Restauration CPU depuis les hébergements externes
 +
 +Lire `CPU_VAULT.md`. Le Director restaure les poids TripoSR et DreamShaper
 +manquants et peut reconstruire le runtime TripoSR Linux x86-64 Python 3.12 si
 +`triposr_runtime_root` est configuré. MOSS peut restaurer ses 16 poids et son
-+runtime. Empreintes obligatoires, aucun média privé envoyé, aucun écrasement.
++runtime. Le cœur Rigby2D et ses passerelles de rendu se restaurent de GitHub.
++Empreintes obligatoires, aucun média privé envoyé, aucun écrasement.
 +Les autres ressources conservent leurs procédures existantes ; conserver les
 +copies des éléments non encore migrés et ne pas promettre un fonctionnement
 +complet sans vérifier les dépendances sur la machine utilisée.
 +
 --- a/skills/director-forge/SKILL.md
 +++ b/skills/director-forge/SKILL.md
-@@ -4,0 +5,9 @@
+@@ -4,0 +5,10 @@
 +
 +# V35 — Ressources CPU externes
 +
@@ -21,9 +22,10 @@
 +TripoSR et DreamShaper peuvent récupérer leurs modèles manquants depuis les
 +révisions officielles vérifiées ; le runtime TripoSR peut être reconstruit
 +automatiquement en Linux x86-64/Python 3.12 si `triposr_runtime_root` est
-+configuré. L'option `auto_restore_cpu: false` interdit ces téléchargements.
++configuré. Le moteur Rigby2D principal peut également être restauré depuis
++GitHub. L'option `auto_restore_cpu: false` interdit ces téléchargements.
 +Cette restauration ne remplace pas les autres moteurs ou leurs dépendances.
-@@ -12 +21 @@
+@@ -12 +22 @@
 -vérifiés, sans téléchargement implicite. Les requêtes textuelles simples de
 +vérifiés ; V35 peut restaurer les fichiers manquants. Les requêtes textuelles simples de
 --- a/skills/voiceforge/SKILL.md
@@ -41,3 +43,13 @@
 @@ -7 +16 @@
 -Pour MOSS (secours explicite), lire MOSS_CPU.md et utiliser moss_clone.py avec les deux archives VoiceForge_MOSS_CPU_Partie_1_sur_2.zip et VoiceForge_MOSS_CPU_Partie_2_sur_2.zip, vérifier empreintes et doctor avant synthèse. Pour Supertonic 3 et les dix styles M1–M5/F1–F5, lire README.md et DIRECTION_V22.md, utiliser direct_voice.py avec le pack VoiceForge_Supertonic3_FR_Poids_CPU.zip vérifié. Les autres moteurs historiques restent dans README.md et catalog.json; ne pas prétendre qu'ils sont validés.
 +Pour MOSS (secours explicite), lire MOSS_CPU.md et CPU_VAULT.md ; utiliser moss_clone.py et vérifier doctor avant synthèse. Les anciennes archives restent une solution hors ligne. Pour Supertonic 3 et les dix styles M1–M5/F1–F5, lire README.md et DIRECTION_V22.md, utiliser direct_voice.py avec le pack VoiceForge_Supertonic3_FR_Poids_CPU.zip vérifié. Les autres moteurs historiques restent dans README.md et catalog.json; ne pas prétendre qu'ils sont validés.
+--- a/skills/animation-studio/SKILL.md
++++ b/skills/animation-studio/SKILL.md
+@@ -5,0 +6,7 @@
++
++## V35 — cœur Rigby2D hébergé sur GitHub
++
++Lire `model-vault/CPU_VAULT.md` et utiliser `cpu_vault.py rigby DOSSIER` pour
++restaurer et vérifier le moteur 0.6.1 et les passerelles CPU principales.
++DirectorForge peut effectuer cette restauration avant son rendu. Les projets
++et modules facultatifs du studio restent séparés et conservent leurs sources.
