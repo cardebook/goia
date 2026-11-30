@@ -121,7 +121,7 @@ def synthesize(args: argparse.Namespace) -> dict:
     if not 50 <= args.max_frames <= 600:
         raise ValueError("Choisir entre 50 et 600 frames audio")
     model_root = args.models.expanduser().resolve()
-    ensure_moss_models(model_root, not args.no_auto_restore)
+    ensure_moss_models(model_root, not getattr(args, 'no_auto_restore', False))
     verify_models(model_root)
     output = args.output.expanduser().resolve()
     reference = args.reference.expanduser().resolve()
