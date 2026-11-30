@@ -88,7 +88,8 @@ class Project:
             self.cfg['sd_cli']=str(binary)
     def ensure_rigby(self):
         root=self.p('rigby_studio')
-        if self.cfg.get('auto_restore_cpu',True) and not all((root/p).is_file() for p in ('moteur/bin/rigby.js','modules/abl.py','modules/render_range.mjs')):
+        required=('moteur/bin/rigby.js','moteur/src/core/model.js','moteur/src/core/pose.js','moteur/src/editor/raster.js','modules/abl.py','modules/render_range.mjs')
+        if self.cfg.get('auto_restore_cpu',True) and not all((root/p).is_file() for p in required):
             self.run('restore_rigby',self.py('model-vault','cpu_vault.py','rigby',root),self.root/'model_vault',3600)
     def check(self):
         for a in self.artifacts.values():
