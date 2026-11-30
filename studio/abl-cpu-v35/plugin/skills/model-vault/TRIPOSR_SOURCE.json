@@ -1,0 +1,404 @@
+{
+  "commit": "f43483294bc8d22d98ab48fd82fb747101c1b79d",
+  "source": [
+    {
+      "path": "LICENSE",
+      "sha256": "ade0a66629bdd7e01e46b3296b3851cff0fd27989bca53da470ad6e96ed620fb",
+      "size": 1080
+    },
+    {
+      "path": "README.md",
+      "sha256": "ed40f078c5e451c58eae716187e0128f0ce8575e467aab2440b4ed9c75e490b9",
+      "size": 5419
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "741408247598c63e9f08cdb5f6fc753d78ac9185bb961cbe7ba8c5c0132aae48",
+      "size": 203
+    },
+    {
+      "path": "run.py",
+      "sha256": "bc1c124b3439f8ceb00ebd441848487ae7650af71053a80b266ae5db15784282",
+      "size": 6292
+    },
+    {
+      "path": "tsr/bake_texture.py",
+      "sha256": "931d066c25d5943dc7b71469b63c308df3f37b8e7f6df558ee5e348d7936d5b7",
+      "size": 5374
+    },
+    {
+      "path": "tsr/models/isosurface.py",
+      "sha256": "94c9a2ec27f8fe3c2fb57558ef28be253eb77074d2c171d49a41cf73d95d6f5e",
+      "size": 1926
+    },
+    {
+      "path": "tsr/models/nerf_renderer.py",
+      "sha256": "afe8c12c964078b2c6bb3922d2e30969aa59f7edbacb8cb73d2c3df839dc785f",
+      "size": 5673
+    },
+    {
+      "path": "tsr/models/network_utils.py",
+      "sha256": "b3d48e86be9ca3f3abc1bfd774f640fd350e4365843d804e2a3145e7692e1419",
+      "size": 3473
+    },
+    {
+      "path": "tsr/models/tokenizers/image.py",
+      "sha256": "f6da23124dfabe6a1f8d0d27693d0cece6574de68be15487a77781b6a9d73195",
+      "size": 2116
+    },
+    {
+      "path": "tsr/models/tokenizers/triplane.py",
+      "sha256": "44811fbd53013d6f49e229ecfd0717f89dd8ebeb71608aeb1f8e5ed1d5e8e378",
+      "size": 1237
+    },
+    {
+      "path": "tsr/models/transformer/attention.py",
+      "sha256": "347c1a707257cb4eb664ebe9ecd16db7b6006131e74925c049245d2c0101ba7e",
+      "size": 26341
+    },
+    {
+      "path": "tsr/models/transformer/basic_transformer_block.py",
+      "sha256": "ced8ce4c5c5bbc13368130bc15dee1717cc6bc7f35699f64d03aeec185b1198e",
+      "size": 13202
+    },
+    {
+      "path": "tsr/models/transformer/transformer_1d.py",
+      "sha256": "fd83a71d59d04ef0a45dbadcc63f9d56d354ebc011a40f5589eb1786a1dd15f4",
+      "size": 9325
+    },
+    {
+      "path": "tsr/system.py",
+      "sha256": "7aec93e421394ad7c746b6d63a0189532b57b26af9a199fc75ac3bb7c993c94f",
+      "size": 6608
+    },
+    {
+      "path": "tsr/utils.py",
+      "sha256": "d9d1a645fef7ea489615bff3471fd01a4941a2c0e138c5dff5daae619563279b",
+      "size": 15172
+    }
+  ],
+  "wheels": [
+    {
+      "filename": "antlr4_python3_runtime-4.9.3-py3-none-any.whl",
+      "size": 144590,
+      "sha256": "1e3435e47e3ef2030498815181b9a8e9fcb4830581f551b7f1b07c6966fe04f6"
+    },
+    {
+      "filename": "attrs-26.1.0-py3-none-any.whl",
+      "size": 67548,
+      "sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"
+    },
+    {
+      "filename": "certifi-2022.12.7-py3-none-any.whl",
+      "size": 155255,
+      "sha256": "4ad3232f5e926d6718ec31cfc1fcadfde020920e278684144551c91769c7bc18"
+    },
+    {
+      "filename": "cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "size": 221822,
+      "sha256": "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf"
+    },
+    {
+      "filename": "charset_normalizer-2.1.1-py3-none-any.whl",
+      "size": 39748,
+      "sha256": "83e9a75d1911279afd89352c68b45348559d1fc0506b054b346651b5e7fee29f"
+    },
+    {
+      "filename": "coloredlogs-15.0.1-py2.py3-none-any.whl",
+      "size": 46018,
+      "sha256": "612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934"
+    },
+    {
+      "filename": "einops-0.7.0-py3-none-any.whl",
+      "size": 44599,
+      "sha256": "0f3096f26b914f465f6ff3c66f5478f9a5e380bb367ffc6493a68143fbbf1fd1"
+    },
+    {
+      "filename": "filelock-4.2.4-py3-none-any.whl",
+      "size": 162475,
+      "sha256": "301241438c57936ef93f4243a94f2559022268bfcf9b375a9a72eb0f8db8358e"
+    },
+    {
+      "filename": "flatbuffers-25.12.19-py2.py3-none-any.whl",
+      "size": 26661,
+      "sha256": "7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4"
+    },
+    {
+      "filename": "fsspec-2026.9.0-py3-none-any.whl",
+      "size": 221738,
+      "sha256": "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f"
+    },
+    {
+      "filename": "glcontext-2.5.0-cp312-cp312-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 51474,
+      "sha256": "bd0f159c01dfaab990fedb9672f4be040ae7fe066afb2ce7413c63afa9475f38"
+    },
+    {
+      "filename": "hf_xet-1.8.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "size": 4292483,
+      "sha256": "29dab7c904cd1914a0439c6e1306c12c7497c8bd32290fbe563ebf51ca4b6d6d"
+    },
+    {
+      "filename": "huggingface_hub-0.17.3-py3-none-any.whl",
+      "size": 295010,
+      "sha256": "545eb3665f6ac587add946e73984148f2ea5c7877eac2e845549730570c1933a"
+    },
+    {
+      "filename": "humanfriendly-10.0-py2.py3-none-any.whl",
+      "size": 86794,
+      "sha256": "1697e1a8a8f550fd43c2865cd84542fc175a61dcb779b6fee18cf6b6ccba1477"
+    },
+    {
+      "filename": "idna-3.4-py3-none-any.whl",
+      "size": 61538,
+      "sha256": "90b77e79eaa3eba6de819a0c442c0b4ceefc341a7a2ab77d7562bf49f425c5c2"
+    },
+    {
+      "filename": "imageio-2.38.2-py3-none-any.whl",
+      "size": 328689,
+      "sha256": "d71174e7af8369a4f73525c5b1c0d2621eb2827ed3cfd7327560be02ac1b4084"
+    },
+    {
+      "filename": "imageio_ffmpeg-0.8.2-py3-none-manylinux_2_28_x86_64.whl",
+      "size": 67998765,
+      "sha256": "4749aa8d7c46c0c194373e97d0dba0b8cee66cd1c4fcea84a91ac37d46f79dc1"
+    },
+    {
+      "filename": "jinja2-3.1.6-py3-none-any.whl",
+      "size": 134899,
+      "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
+    },
+    {
+      "filename": "jsonschema-4.26.0-py3-none-any.whl",
+      "size": 90630,
+      "sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce"
+    },
+    {
+      "filename": "jsonschema_specifications-2025.9.1-py3-none-any.whl",
+      "size": 18437,
+      "sha256": "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe"
+    },
+    {
+      "filename": "lazy_loader-0.6-py3-none-any.whl",
+      "size": 8791,
+      "sha256": "77253be3391b06124a0e16105bd663b6c54470af1a9ca8e1cf026f38d58ed056"
+    },
+    {
+      "filename": "llvmlite-0.50.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 59696588,
+      "sha256": "d501e5103076b9a14be885d2574dc2f6793171aa54a853d1244e011d476f1399"
+    },
+    {
+      "filename": "markupsafe-3.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 22947,
+      "sha256": "d6dd0be5b5b189d31db7cda48b91d7e0a9795f31430b7f271219ab30f1d3ac9d"
+    },
+    {
+      "filename": "moderngl-5.10.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 270891,
+      "sha256": "d37297241bd819f2e70747fdac3b8e8d12e1ace06078baea53164fa5b6f2c5a8"
+    },
+    {
+      "filename": "mpmath-1.3.0-py3-none-any.whl",
+      "size": 536198,
+      "sha256": "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+    },
+    {
+      "filename": "networkx-3.7-py3-none-any.whl",
+      "size": 2142205,
+      "sha256": "e3fd2c13a7814cee3746340d8d7f8598a67f16a58bf47fb7f8793fab6efca1b0"
+    },
+    {
+      "filename": "numba-0.68.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 3890001,
+      "sha256": "8b33fee239194b9b6cb9b176f3c2563b94e5882fd846748ad0cf960daeee5406"
+    },
+    {
+      "filename": "numpy-1.26.4-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 17950613,
+      "sha256": "675d61ffbfa78604709862923189bad94014bef562cc35cf61d3a07bba02a7ed"
+    },
+    {
+      "filename": "omegaconf-2.3.0-py3-none-any.whl",
+      "size": 79500,
+      "sha256": "7b4df175cdb08ba400f45cae3bdcae7ba8365db4d165fc65fd04b050ab63b46b"
+    },
+    {
+      "filename": "onnxruntime-1.23.2-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 17382649,
+      "sha256": "0f9b4ae77f8e3c9bee50c27bc1beede83f786fe1d52e99ac85aa8d65a01e9b77"
+    },
+    {
+      "filename": "opencv_python_headless-4.11.0.86-cp37-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 49969856,
+      "sha256": "0e0a27c19dd1f40ddff94976cfe43066fbbe9dfbb2ec1907d66c19caef42a57b"
+    },
+    {
+      "filename": "packaging-24.1-py3-none-any.whl",
+      "size": 53985,
+      "sha256": "5b8f2217dbdbd2f7f384c41c628544e6d52f2d0f53c6d0c3ea61aa5d1d7ff124"
+    },
+    {
+      "filename": "pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 7144542,
+      "sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca"
+    },
+    {
+      "filename": "platformdirs-4.14.9-py3-none-any.whl",
+      "size": 94272,
+      "sha256": "d0d3a23e7ff282cfa94b77f5a22b81030dcb68ba0430f90c74f4bd8d090782ea"
+    },
+    {
+      "filename": "pooch-1.9.0-py3-none-any.whl",
+      "size": 67175,
+      "sha256": "f265597baa9f760d25ceb29d0beb8186c243d6607b0f60b83ecf14078dbc703b"
+    },
+    {
+      "filename": "protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl",
+      "size": 343223,
+      "sha256": "89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2"
+    },
+    {
+      "filename": "psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 155560,
+      "sha256": "076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9"
+    },
+    {
+      "filename": "pycparser-3.12-py3-none-any.whl",
+      "size": 62600,
+      "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+    },
+    {
+      "filename": "pymatting-1.1.16-py3-none-any.whl",
+      "size": 56257,
+      "sha256": "6ad3f787f90d7720b60e9734c33588cb30f98a66abf7bd772fa499d3a32b466a"
+    },
+    {
+      "filename": "pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 849249,
+      "sha256": "93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0"
+    },
+    {
+      "filename": "referencing-0.37.0-py3-none-any.whl",
+      "size": 26766,
+      "sha256": "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231"
+    },
+    {
+      "filename": "regex-2026.11.25-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 820537,
+      "sha256": "d3c40add70ae031f1b4922f30c4ecdc32db3adaa80f4c1ea1129fe1f43e881df"
+    },
+    {
+      "filename": "rembg-2.0.69-py3-none-any.whl",
+      "size": 43670,
+      "sha256": "39521967e4d2d6fa304ddd1a5df06d523501e6617cc5874f6cbf1256b6696080"
+    },
+    {
+      "filename": "requests-2.28.1-py3-none-any.whl",
+      "size": 62843,
+      "sha256": "8fefa2a1a1365bf5520aac41836fbee479da67864514bdb821f31ce07ce65349"
+    },
+    {
+      "filename": "rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 371261,
+      "sha256": "addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab"
+    },
+    {
+      "filename": "safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 516040,
+      "sha256": "fd6f3f93c9a0a7cc2788ee63fb763353d4bd2e89b0751bc78fcf7dda00bea774"
+    },
+    {
+      "filename": "scikit_image-0.26.0-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 13561683,
+      "sha256": "7df650e79031634ac90b11e64a9eedaf5a5e06fcd09bcd03a34be01745744466"
+    },
+    {
+      "filename": "scipy-1.17.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 35235890,
+      "sha256": "02ae3b274fde71c5e92ac4d54bc06c42d80e399fec704383dcd99b301df37458"
+    },
+    {
+      "filename": "sentencepiece-0.2.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 1387881,
+      "sha256": "0cdfecef430d985f1c2bcbfff3defd1d95dae876fbd0173376012d2d7d24044b"
+    },
+    {
+      "filename": "setuptools-78.1.0-py3-none-any.whl",
+      "size": 1256108,
+      "sha256": "3e386e96793c8702ae83d17b853fb93d3e09ef82ec62722e61da5cd22376dcd8"
+    },
+    {
+      "filename": "soundfile-0.13.1-py2.py3-none-manylinux_2_28_x86_64.whl",
+      "size": 1313646,
+      "sha256": "03267c4e493315294834a0870f31dbb3b28a95561b80b134f0bd3cf2d5f0e618"
+    },
+    {
+      "filename": "sympy-1.14.0-py3-none-any.whl",
+      "size": 6299353,
+      "sha256": "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5"
+    },
+    {
+      "filename": "tifffile-2026.3.3-py3-none-any.whl",
+      "size": 243960,
+      "sha256": "e8be15c94273113d31ecb7aa3a39822189dd11c4967e3cc88c178f1ad2fd1170"
+    },
+    {
+      "filename": "tokenizers-0.14.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 3799660,
+      "sha256": "44f1748035c36c939848c935715bde41734d9249ab7b844ff9bfbe984be8952c"
+    },
+    {
+      "filename": "torch-2.7.0+cpu-cp312-cp312-manylinux_2_28_x86_64.whl",
+      "size": 175836692,
+      "sha256": "64123c05615e27368c7a7816f6e39c6d219998693beabde0b0b9cedf91b5ed8b"
+    },
+    {
+      "filename": "torchmcubes-0.1.0-cp312-cp312-linux_x86_64.whl",
+      "size": 78758,
+      "sha256": "be8874a6a591c04c33d9b2606ebcbf3c25707458fa8dea431d4b41a8b24ef46e"
+    },
+    {
+      "filename": "tqdm-4.66.5-py3-none-any.whl",
+      "size": 78351,
+      "sha256": "90279a3770753eafc9194a0364852159802111925aa30eb3f9d85b0e805ac7cd"
+    },
+    {
+      "filename": "transformers-4.35.0-py3-none-any.whl",
+      "size": 7920519,
+      "sha256": "45aa9370d7d9ba1c43e6bfa04d7f8b61238497d4b646e573fd95e597fe4040ff"
+    },
+    {
+      "filename": "trimesh-4.0.5-py3-none-any.whl",
+      "size": 688495,
+      "sha256": "d139a9108fc7d68a9cd3f5788528eadc20f25a10ae915922b4a2768e0b23d943"
+    },
+    {
+      "filename": "typing_extensions-4.16.0-py3-none-any.whl",
+      "size": 45571,
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+    },
+    {
+      "filename": "urllib3-1.26.13-py2.py3-none-any.whl",
+      "size": 140572,
+      "sha256": "47cc05d99aaa09c9e72ed5809b60e7ba354e64b59c9c173ac3018642d8bb41fc"
+    },
+    {
+      "filename": "xatlas-0.0.9-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 227888,
+      "sha256": "1a64371bd54663e9618921ada38361e063d2337fbe6330d21d21c08fb91eef38"
+    }
+  ],
+  "bundled_wheels": {
+    "torchmcubes": {
+      "path": "torchmcubes-linux-cp312.whl.base64",
+      "sha256": "60a2ad95500d8a66abc1ac49d805954a09c4f2278fa44c35bc2f3fee3e7d7e70",
+      "size": 106394
+    },
+    "antlr4_python3_runtime": {
+      "path": "antlr4-runtime-4.9.3.whl.base64",
+      "sha256": "635f062ea28c5c6408a009380da5d233e0208fc2d42bdeb7bd671bdfa30e011c",
+      "size": 195325
+    }
+  }
+}

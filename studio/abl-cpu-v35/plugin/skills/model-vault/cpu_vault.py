@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Restore pinned CPU models from their public upstream hosts; inference stays local."""
+import argparse
+import base64
+import concurrent.futures
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+from urllib.parse import quote, urlparse
+from urllib.request import Request, urlopen
+
+HERE = Path(__file__).resolve().parent
+SKILLS = HERE.parent
+TRIPOSR_CONFIG = SKILLS / 'animation-studio' / 'triposr_config.yaml'
+HF = 'https://huggingface.co/'
+TRIPOSR = {
+    'url': HF + 'stabilityai/TripoSR/resolve/5b521936b01fbe1890f6f9baed0254ab6351c04a/model.ckpt?download=true',
+    'sha256': '429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee',
+    'size': 1677246742,
+}
+DREAMSHAPER = {
+    'url': HF + 'darkmaniac7/TokForge-DreamShaper-LCM-GGUF-q4/resolve/1a3a27b1a0cb5fbec3950ee436a824945ce8e8d7/dreamshaper-7-lcm-q4_0.gguf?download=true',
+    'sha256': '8b080d29432a3185936585971cca09236eea3a018161dd0af11b6f59b5dc4dfb',
+    'size': 1625041920,
+}
+MOSS_REPOS = {
+    'MOSS-Audio-Tokenizer-Nano-ONNX': 'ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae',
+    'MOSS-TTS-Nano-100M-ONNX': '1a901c370ea95b087bb36ed0b6e227c51c9801ef',
+}
+
+def sha256(path):
+    with Path(path).open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
+
+def ensure_file(url, destination, expected, size=None):
+    """Stream to a temporary file, verify, then publish atomically without overwrite."""
+    if not re.fullmatch(r'[0-9a-f]{64}', expected):
+        raise ValueError('Empreinte SHA-256 invalide')
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    def valid_existing():
+        if destination.is_symlink() or not destination.is_file():
+            raise ValueError('Chemin de modèle existant invalide : ' + str(destination))
+        if (size is not None and destination.stat().st_size != size) or sha256(destination) != expected:
+            raise ValueError('Fichier existant différent : ' + str(destination))
+    if destination.exists() or destination.is_symlink():
+        valid_existing()
+        return 'cached'
+    temp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix='.abl-download-', dir=destination.parent, delete=False) as target:
+            temp_name = target.name
+            request = Request(url, headers={'User-Agent': 'AuBonLivre-CPU-Vault/1.0', 'Accept-Encoding': 'identity'})
+            with urlopen(request, timeout=120) as source:
+                digest = hashlib.sha256()
+                total = 0
+                while True:
+                    block = source.read(1024 * 1024)
+                    if not block:
+                        break
+                    total += len(block)
+                    if size is not None and total > size:
+                        raise ValueError('Fichier téléchargé trop volumineux')
+                    target.write(block)
+                    digest.update(block)
+        if (size is not None and total != size) or digest.hexdigest() != expected:
+            raise ValueError('Fichier téléchargé non conforme : ' + destination.name)
+        try:
+            os.link(temp_name, destination)
+        except FileExistsError:
+            valid_existing()
+            return 'cached'
+        return 'downloaded'
+    finally:
+        if temp_name:
+            Path(temp_name).unlink(missing_ok=True)
+
+def restore_triposr(directory):
+    directory = Path(directory)
+    ensure_file(TRIPOSR['url'], directory / 'model.ckpt', TRIPOSR['sha256'], TRIPOSR.get('size'))
+    ensure_file(TRIPOSR_CONFIG.as_uri(), directory / 'config.yaml', sha256(TRIPOSR_CONFIG))
+    return directory
+
+def restore_dreamshaper(path):
+    ensure_file(DREAMSHAPER['url'], path, DREAMSHAPER['sha256'], DREAMSHAPER['size'])
+    return Path(path)
+
+def moss_entries():
+    return json.loads((SKILLS / 'voiceforge' / 'moss_cpu' / 'MODELS.sha256.json').read_text(encoding='utf-8'))
+
+def moss_url(folder, filename):
+    return HF + 'OpenMOSS-Team/' + folder + '/resolve/' + MOSS_REPOS[folder] + '/' + quote(filename) + '?download=true'
+
+def restore_moss(directory):
+    directory = Path(directory)
+    entries = moss_entries()
+    validated = []
+    for path, expected in entries.items():
+        rel = PurePosixPath(path)
+        if len(rel.parts) != 2 or rel.parts[0] not in MOSS_REPOS or rel.parts[1] in ('.', '..') or '\\' in path:
+            raise ValueError('Chemin de modèle MOSS invalide : ' + path)
+        validated.append((rel, expected))
+    for rel, expected in validated:
+        ensure_file(moss_url(rel.parts[0], rel.parts[1]), directory.joinpath(*rel.parts), expected)
+    return directory
+
+def source_manifest():
+    return json.loads((HERE / 'TRIPOSR_SOURCE.json').read_text(encoding='utf-8'))
+
+def source_url(path):
+    commit = source_manifest()['commit']
+    return 'https://raw.githubusercontent.com/cardebook/goia/' + commit + '/studio/abl-cpu-v35/' + path
+
+def safe_relative(path):
+    rel = PurePosixPath(path)
+    if not rel.parts or rel.is_absolute() or '..' in rel.parts or '\\' in path or ':' in path:
+        raise ValueError('Chemin de fichier invalide : ' + path)
+    return rel
+
+def restore_triposr_source(directory):
+    directory = Path(directory).resolve()
+    entries = source_manifest()['source']
+    for entry in entries:
+        safe_relative(entry['path'])
+    for entry in entries:
+        rel = safe_relative(entry['path'])
+        target = directory.joinpath(*rel.parts)
+        if not target.resolve().is_relative_to(directory):
+            raise ValueError('Chemin source hors du dossier de destination')
+        ensure_file(source_url('vendor/TripoSR/' + entry['path']), target, entry['sha256'], entry['size'])
+    return directory
+
+def pypi_wheel_url(item):
+    filename = item['filename']
+    project, version = filename.split('-')[:2]
+    request = Request('https://pypi.org/pypi/' + quote(project) + '/' + quote(version) + '/json',
+                      headers={'User-Agent': 'AuBonLivre-CPU-Vault/1.0'})
+    with urlopen(request, timeout=120) as response:
+        metadata = json.load(response)
+    matches = [x for x in metadata['urls'] if x['filename'] == filename and
+               x['digests']['sha256'] == item['sha256'] and x['size'] == item['size']]
+    if len(matches) != 1:
+        raise ValueError('Dépendance absente ou différente sur PyPI : ' + filename)
+    url = matches[0]['url']
+    parsed = urlparse(url)
+    if parsed.scheme != 'https' or parsed.hostname != 'files.pythonhosted.org':
+        raise ValueError('Hôte de téléchargement PyPI inattendu')
+    return url
+
+def restore_triposr_wheels(directory):
+    directory = Path(directory).resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    manifest = source_manifest()
+    def one(item):
+        filename = item['filename']
+        if safe_relative(filename).name != filename:
+            raise ValueError('Nom de wheel invalide')
+        target = directory / filename
+        if target.exists() or target.is_symlink():
+            ensure_file('', target, item['sha256'], item['size'])
+            return
+        if filename.startswith(('antlr4_python3_runtime-', 'torchmcubes-')):
+            key = filename.split('-')[0]
+            encoded = manifest['bundled_wheels'][key]
+            with tempfile.TemporaryDirectory(prefix='abl-wheel-', dir=directory) as temp:
+                archive = Path(temp) / 'wheel.base64'
+                ensure_file(source_url(encoded['path']), archive, encoded['sha256'], encoded['size'])
+                decoded = Path(temp) / filename
+                decoded.write_bytes(base64.b64decode(archive.read_bytes()))
+                ensure_file(decoded.as_uri(), target, item['sha256'], item['size'])
+        elif filename.startswith('torch-'):
+            url = 'https://download.pytorch.org/whl/cpu/' + quote(filename)
+            ensure_file(url, target, item['sha256'], item['size'])
+        else:
+            ensure_file(pypi_wheel_url(item), target, item['sha256'], item['size'])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(one, manifest['wheels']))
+    return directory
+
+def moss_wheels_manifest():
+    return json.loads((HERE / 'MOSS_LINUX_WHEELS.json').read_text(encoding='utf-8'))
+
+def restore_moss_wheels(directory):
+    directory = Path(directory).resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    def one(item):
+        filename = item['filename']
+        if safe_relative(filename).name != filename:
+            raise ValueError('Nom de wheel invalide')
+        target = directory / filename
+        if target.exists() or target.is_symlink():
+            ensure_file('', target, item['sha256'], item['size'])
+        else:
+            ensure_file(pypi_wheel_url(item), target, item['sha256'], item['size'])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(one, moss_wheels_manifest()))
+    return directory
+
+def setup_runtime(directory, kind):
+    if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'AMD64') or sys.version_info[:2] != (3, 12):
+        raise RuntimeError('Installation automatique testée pour Linux x86-64 avec Python 3.12')
+    root = Path(directory).resolve()
+    marker = root / 'abl-runtime.json'
+    venv = root / 'venv'
+    if venv.exists() and not marker.is_file():
+        raise FileExistsError('Environnement existant non géré : ' + str(venv))
+    if marker.exists():
+        state = json.loads(marker.read_text(encoding='utf-8'))
+        if state.get('kind') != kind:
+            raise ValueError('Cet environnement appartient à un autre moteur')
+    root.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({'kind': kind, 'status': 'preparing'}, indent=2) + '\n', encoding='utf-8')
+    if kind == 'triposr':
+        restore_triposr_source(root / 'source' / 'TripoSR')
+        restore_triposr_wheels(root / 'wheels')
+        requirements = HERE / 'TRIPOSR_REQUIREMENTS.txt'
+    else:
+        restore_moss_wheels(root / 'wheels')
+        requirements = SKILLS / 'voiceforge' / 'moss_cpu' / 'requirements.txt'
+    if not venv.exists():
+        subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True, timeout=300)
+    python = venv / 'bin' / 'python'
+    command = [str(python), '-m', 'pip', 'install', '--no-index', '--find-links', str(root / 'wheels')]
+    if kind == 'triposr':
+        command.append('--no-deps')
+    command.extend(['-r', str(requirements)])
+    subprocess.run(command, check=True, timeout=1800)
+    imports = 'import torch,torchmcubes,transformers,trimesh' if kind == 'triposr' else 'import numpy,onnxruntime,sentencepiece'
+    subprocess.run([str(python), '-c', imports], check=True, timeout=120)
+    marker.write_text(json.dumps({'kind': kind, 'status': 'ready', 'python': str(python)}, indent=2) + '\n', encoding='utf-8')
+    return root
+
+def setup_triposr(directory):
+    return setup_runtime(directory, 'triposr')
+
+def setup_moss(directory):
+    return setup_runtime(directory, 'moss')
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('model', choices=('triposr', 'dreamshaper', 'moss', 'triposr-source', 'triposr-wheels', 'moss-wheels', 'setup-triposr', 'setup-moss'))
+    parser.add_argument('destination', type=Path)
+    args = parser.parse_args()
+    result = {'triposr': restore_triposr, 'dreamshaper': restore_dreamshaper, 'moss': restore_moss,
+              'triposr-source': restore_triposr_source, 'triposr-wheels': restore_triposr_wheels,
+              'moss-wheels': restore_moss_wheels, 'setup-triposr': setup_triposr, 'setup-moss': setup_moss}[args.model](args.destination)
+    print('Modèle vérifié et disponible :', result)
+
+if __name__ == '__main__':
+    main()

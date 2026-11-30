@@ -1,0 +1,58 @@
+# Restauration externe CPU
+
+Les moteurs restent locaux. GitHub et les dépôts officiels servent uniquement
+à récupérer les fichiers nécessaires ; ils ne reçoivent ni prompt, ni voix de
+référence, ni image de production. Les téléchargements sont vérifiés par
+SHA-256 et les fichiers existants différents ne sont jamais écrasés. Le réseau
+et de l'espace disque sont nécessaires au premier usage.
+
+`cpu_vault.py` restaure les versions exactes utilisées auparavant :
+
+```bash
+python skills/model-vault/cpu_vault.py triposr DOSSIER_POIDS_TRIPOSR
+python skills/model-vault/cpu_vault.py dreamshaper CHEMIN/dreamshaper.gguf
+python skills/model-vault/cpu_vault.py moss DOSSIER_MODELES_MOSS
+```
+
+TripoSR (MIT, ~1,68 Go) et DreamShaper (CreativeML OpenRAIL-M et conditions du
+modèle d'origine, ~1,63 Go) viennent des révisions Hugging Face indiquées dans
+le programme. MOSS-TTS-Nano et son tokenizer audio proviennent des deux
+dépôts OpenMOSS épinglés ; les 16 fichiers sont vérifiés individuellement.
+Une voix de référence autorisée reste nécessaire pour le clonage. Respecter
+les licences de chaque modèle et ne pas confondre une restauration réussie
+avec une validation de qualité artistique.
+
+Sur Linux x86-64, avec Python 3.12 et FFmpeg disponibles, les environnements
+de test peuvent aussi être reconstruits sans les archives de la bibliothèque :
+
+```bash
+python3.12 skills/model-vault/cpu_vault.py setup-triposr DOSSIER_RUNTIME_3D
+python3.12 skills/model-vault/cpu_vault.py setup-moss DOSSIER_RUNTIME_VOIX
+```
+
+L'installateur TripoSR restaure le code public exact du studio V13 depuis le
+commit GitHub `f43483294bc8d22d98ab48fd82fb747101c1b79d`, ainsi que les 62
+roues Python contrôlées par empreinte : PyPI, index CPU officiel PyTorch et
+deux wheels conservés sur GitHub avec leurs notices et leurs sources. Il crée
+un venv dédié et refuse de remplacer un environnement existant non géré. MOSS
+reconstitue 10 wheels depuis PyPI. Ne pas mélanger les deux environnements.
+Ce parcours a été testé sur Linux x86-64 seulement ; Windows, macOS et les
+autres processeurs nécessitent un parcours adapté. Utiliser les installateurs
+historiques quand les conditions système de ce parcours ne sont pas remplies.
+
+Configurer `triposr_runtime_root`, `triposr_python`, `triposr_repo`,
+`triposr_weights` et `skills_root` dans DirectorForge. La génération TripoSR
+restaure le runtime si nécessaire lorsque `triposr_runtime_root` est défini,
+puis les poids manquants. La génération d'image du Director restaure
+DreamShaper si le fichier configuré est absent ; elle restaure aussi le runtime
+ImageForge depuis GitHub si `imageforge_runtime_root` est défini. Le clonage MOSS restaure ses
+poids manquants après validation de la demande. Mettre `auto_restore_cpu` à
+`false` dans la configuration DirectorForge ou utiliser `--no-auto-restore`
+avec MOSS pour travailler sans téléchargement automatique.
+
+GitHub contient également les releases vérifiées déjà indiquées dans
+`MODELS.json`, notamment le runtime ImageForge et plusieurs autres modèles.
+Certaines ressources historiques, dont des packs Rigby et Supertonic, ne sont
+pas encore couvertes par cette nouvelle restauration : conserver leurs copies
+et ne pas annoncer une migration complète de tous les composants. Les autres
+compétences, les projets et les données personnelles restent inchangés.
