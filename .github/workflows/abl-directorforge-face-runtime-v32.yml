@@ -1,0 +1,28 @@
+name: ABL DirectorForge facial runtime
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-directorforge-face-runtime-v32.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: |
+          set -euo pipefail
+          mkdir pack
+          python -m pip download --only-binary=:all: --dest pack mediapipe opencv-python-headless
+          curl -fsSL --retry 3 'https://github.com/cardebook/goia/releases/download/abl-mediapipe-cpu-20261129/mediapipe-cpu-models.zip' -o pack/mediapipe-cpu-models.zip
+          echo '4f3aa0ef1f9855480300d9ae475280fc2f59aae74dc0288ef47d2cdf6ec4e309  pack/mediapipe-cpu-models.zip' | sha256sum -c -
+          (cd pack; sha256sum *.whl *.zip > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abl-facial-runtime-py313
+          path: pack/
+          compression-level: 0
