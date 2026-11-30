@@ -86,6 +86,23 @@ class Project:
             binary=(root/load(root/'ABL_RUNTIME.json')['relative_executable']).resolve()
             if not binary.is_relative_to(root) or not binary.is_file():raise ValueError('Runtime ImageForge restauré invalide')
             self.cfg['sd_cli']=str(binary)
+    def ensure_rhubarb_runtime(self):
+        if self.p('rhubarb').is_file():return
+        root=self.cfg.get('rhubarb_runtime_root')
+        if not root:raise FileNotFoundError('Rhubarb absent; configure rhubarb_runtime_root')
+        root=Path(root).resolve()
+        if not root.exists():
+            if not self.cfg.get('auto_restore_cpu',True):raise FileNotFoundError('Rhubarb absent; auto_restore_cpu disabled')
+            self.run('restore_rhubarb_runtime',self.py('model-vault','media_runtime.py','restore','rhubarb',root,'--download'),self.root/'model_vault',3600)
+        manifest=load(root/'ABL_RUNTIME.json')
+        expected=load(self.script('model-vault','MODELS.json'))['portable_media']['rhubarb']
+        if manifest.get('engine')!='rhubarb' or manifest.get('sha256')!=expected['sha256'] or manifest.get('tag')!=expected['tag']:
+            raise ValueError('Rhubarb runtime manifest mismatch')
+        relative=Path(manifest['relative_executable'])
+        binary=(root/relative).resolve()
+        if relative.is_absolute() or not binary.is_relative_to(root) or not binary.is_file() or binary.name!='rhubarb':
+            raise ValueError('Rhubarb restored executable invalid')
+        self.cfg['rhubarb']=str(binary)
     def ensure_rigby(self):
         root=self.p('rigby_studio')
         required=('moteur/bin/rigby.js','moteur/src/core/model.js','moteur/src/core/pose.js','moteur/src/editor/raster.js','modules/abl.py','modules/render_range.mjs')
@@ -148,6 +165,7 @@ class Project:
         with wave.open(str(master),'wb') as w:w.setparams(params);w.writeframes(data+b'\0\0'*(target-n))
         self.accept('voiceforge',voice=raw,master=master);return master,frames
     def cues(self,master,n):
+        self.ensure_rhubarb_runtime()
         f=self.root/'rhubarb';a=f/'analysis.wav';c=f/'cues.json';self.run('analysis_audio',['ffmpeg','-v','error','-n','-i',master,'-ar','16000','-ac','1','-c:a','pcm_s16le',a],f);self.run('rhubarb',[self.p('rhubarb'),'-r','phonetic','-f','json','-o',c,a],f)
         d=load(c);rows=d['mouthCues'];sec=n/FPS;last=0
         for x in rows:

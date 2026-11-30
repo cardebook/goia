@@ -82,3 +82,7 @@ Certaines ressources historiques, dont les modules optionnels Rigby, ne sont
 pas encore couvertes par cette nouvelle restauration : conserver leurs copies
 et ne pas annoncer une migration complète de tous les composants. Les autres
 compétences, les projets et les données personnelles restent inchangés.
+
+### Raccord Rhubarb au Director
+
+Le paramètre `rhubarb_runtime_root` désigne un cache dédié. Si l'exécutable configuré est absent, DirectorForge restaure la release Rhubarb épinglée et vérifiée par `media_runtime.py`, puis retrouve le binaire depuis le manifeste local. Un cache géré existant est réutilisable hors ligne ; un cache non reconnu ou invalide est refusé. `auto_restore_cpu: false` interdit le téléchargement. Le master audio et les autres étapes restent inchangés. Cette modification doit passer les tests de restauration et un nouveau test réel de dialogue avant de supprimer des archives.

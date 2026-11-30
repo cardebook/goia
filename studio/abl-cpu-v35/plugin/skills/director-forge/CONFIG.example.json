@@ -10,6 +10,7 @@
   "upscale_weights": "/opt/abl/models/RealESRGAN_x4plus_anime_6B.pth",
   "voice_runtime": "/opt/abl/runtime/voice",
   "rhubarb": "/opt/abl/runtime/rhubarb/rhubarb",
+  "rhubarb_runtime_root": "/opt/abl/runtime/rhubarb",
   "rigby_studio": "/opt/abl/studio/ABL_Studio_Rigby2D",
   "mediapipe_python": "/opt/abl/runtime/mediapipe/venv/bin/python",
   "mediapipe_library_path": "/opt/abl/runtime/mediapipe/libs/usr/lib/x86_64-linux-gnu",
