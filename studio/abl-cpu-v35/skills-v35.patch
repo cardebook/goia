@@ -1,6 +1,6 @@
 --- a/skills/model-vault/SKILL.md
 +++ b/skills/model-vault/SKILL.md
-@@ -4,0 +5,12 @@
+@@ -4,0 +5,13 @@
 +# V35 — Restauration CPU depuis les hébergements externes
 +
 +Lire `CPU_VAULT.md`. Le Director restaure les poids TripoSR et DreamShaper
@@ -8,6 +8,7 @@
 +`triposr_runtime_root` est configuré. MOSS peut restaurer ses 16 poids et son
 +runtime. Le cœur Rigby2D et ses passerelles de rendu ainsi que Supertonic 3
 +se restaurent depuis GitHub, après contrôle des empreintes et des licences.
++Blender 4.5.1 Linux se restaure depuis son miroir officiel vérifié.
 +Empreintes obligatoires, aucun média privé envoyé, aucun écrasement.
 +Les autres ressources conservent leurs procédures existantes ; conserver les
 +copies des éléments non encore migrés et ne pas promettre un fonctionnement
@@ -15,7 +16,7 @@
 +
 --- a/skills/director-forge/SKILL.md
 +++ b/skills/director-forge/SKILL.md
-@@ -4,0 +5,11 @@
+@@ -4,0 +5,13 @@
 +
 +# V35 — Ressources CPU externes
 +
@@ -24,10 +25,12 @@
 +révisions officielles vérifiées ; le runtime TripoSR peut être reconstruit
 +automatiquement en Linux x86-64/Python 3.12 si `triposr_runtime_root` est
 +configuré. Le moteur Rigby2D principal peut également être restauré depuis
-+GitHub, comme le runtime vocal Supertonic 3. L'option `auto_restore_cpu: false`
++GitHub, comme le runtime vocal Supertonic 3. Sur Linux x86-64, Blender peut
++aussi être installé depuis son miroir officiel avec `blender_runtime_root`.
++L'option `auto_restore_cpu: false`
 +interdit ces téléchargements.
 +Cette restauration ne remplace pas les autres moteurs ou leurs dépendances.
-@@ -12 +23 @@
+@@ -12 +25 @@
 -vérifiés, sans téléchargement implicite. Les requêtes textuelles simples de
 +vérifiés ; V35 peut restaurer les fichiers manquants. Les requêtes textuelles simples de
 --- a/skills/voiceforge/SKILL.md
@@ -57,3 +60,12 @@
 +restaurer et vérifier le moteur 0.6.1 et les passerelles CPU principales.
 +DirectorForge peut effectuer cette restauration avant son rendu. Les projets
 +et modules facultatifs du studio restent séparés et conservent leurs sources.
+--- a/skills/cpu-studio/SKILL.md
++++ b/skills/cpu-studio/SKILL.md
+@@ -5,0 +6,6 @@
++
++## V35 — Ressources CPU externes
++
++Lire `model-vault/CPU_VAULT.md` : DreamShaper se restaure directement depuis
++son dépôt d'origine et Blender 4.5.1 Linux x86-64 depuis un miroir officiel,
++avec vérification des empreintes. Les anciens packs restent valables hors ligne.

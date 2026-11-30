@@ -249,5 +249,23 @@ class VaultTest(unittest.TestCase):
         project.ensure_voice_runtime()
         self.assertEqual(project.run.call_args.args[0], 'restore_supertonic')
 
+    def test_blender_installer_refuses_existing_folder(self):
+        dest = self.root/'blender'
+        dest.mkdir()
+        with self.assertRaises(FileExistsError):
+            self.vault.setup_blender(dest)
+
+    def test_director_restores_blender_when_configured(self):
+        path = SCRIPT.parent.parent / 'director-forge' / 'forge3d.py'
+        spec = importlib.util.spec_from_file_location('forge3d', path)
+        director = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(director)
+        cfg = {'skills_root': str(SCRIPT.parent.parent), 'blender': str(self.root/'missing-blender'),
+               'blender_runtime_root': str(self.root/'blender')}
+        with mock.patch.object(director.subprocess, 'run') as run:
+            director.ensure_blender(cfg)
+        self.assertEqual(run.call_args.args[0][-2:], ['setup-blender', str(self.root/'blender')])
+        self.assertEqual(cfg['blender'], str(self.root/'blender/blender'))
+
 if __name__ == '__main__':
     unittest.main()

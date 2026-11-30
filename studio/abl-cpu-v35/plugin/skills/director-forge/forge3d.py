@@ -98,6 +98,15 @@ def ensure_triposr_runtime(config):
         config['triposr_repo'] = str(Path(root) / 'source' / 'TripoSR')
 
 
+def ensure_blender(config):
+    root = config.get('blender_runtime_root')
+    binary = Path(config.get('blender') or shutil.which('blender') or '')
+    if root and config.get('auto_restore_cpu', True) and not binary.is_file():
+        vault = Path(config['skills_root']) / 'model-vault' / 'cpu_vault.py'
+        subprocess.run([sys.executable, str(vault), 'setup-blender', str(root)], check=True, timeout=3600)
+        config['blender'] = str(Path(root) / 'blender')
+
+
 def ensure_triposr_weights(config):
     weights = Path(config['triposr_weights'])
     if config.get('auto_restore_cpu', True) and not all((weights / p).is_file() for p in ('model.ckpt', 'config.yaml')):
@@ -164,6 +173,7 @@ def execute(task, config, output):
     events = []
     try:
         save(root / 'status.json', {'state': 'RUNNING', 'stage': 'planning', 'events': events})
+        ensure_blender(config)
         source = None
         if spec['kind'] in ('mesh_cleanup', 'image_to_3d'):
             original = resolve_input(config['inputs_root'], spec['source'])

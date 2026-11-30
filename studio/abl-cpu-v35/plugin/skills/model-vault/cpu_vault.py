@@ -45,6 +45,11 @@ SUPERTONIC = {
         'sherpa-onnx-wasm-main-tts.wasm': {'sha256': '724ab167ff5d93e1fdcc1744bd78fca3a0aaf94fc2b263ef9ff2ea5116781833', 'size': 13743323},
     },
 }
+BLENDER = {
+    'url': 'https://ftp.nluug.nl/graphics/blender/release/Blender4.5/blender-4.5.1-linux-x64.tar.xz',
+    'sha256': '085a7ed4ed80c3cb66783bad76f236f39897de5d33884abd133e0c6db94c0f14',
+    'size': 375503560,
+}
 
 def sha256(path):
     with Path(path).open('rb') as source:
@@ -312,15 +317,31 @@ def setup_triposr(directory):
 def setup_moss(directory):
     return setup_runtime(directory, 'moss')
 
+def setup_blender(directory):
+    directory = Path(directory).resolve()
+    if directory.exists():
+        raise FileExistsError('Dossier Blender déjà présent : ' + str(directory))
+    if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'AMD64'):
+        raise RuntimeError('Blender portable automatique prévu pour Linux x86-64')
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='abl-blender-', dir=directory.parent) as temp:
+        archive = Path(temp) / 'blender.tar.xz'
+        ensure_file(BLENDER['url'], archive, BLENDER['sha256'], BLENDER['size'])
+        installer = SKILLS / 'cpu-studio' / 'cpu_studio.py'
+        subprocess.run([sys.executable, str(installer), 'install-blender', str(directory),
+                        '--archive', str(archive), '--sha256', BLENDER['sha256'], '--accept-install'],
+                       check=True, timeout=1800)
+    return directory
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('model', choices=('triposr', 'dreamshaper', 'moss', 'triposr-source', 'triposr-wheels', 'moss-wheels', 'setup-triposr', 'setup-moss', 'rigby', 'supertonic'))
+    parser.add_argument('model', choices=('triposr', 'dreamshaper', 'moss', 'triposr-source', 'triposr-wheels', 'moss-wheels', 'setup-triposr', 'setup-moss', 'rigby', 'supertonic', 'setup-blender'))
     parser.add_argument('destination', type=Path)
     args = parser.parse_args()
     result = {'triposr': restore_triposr, 'dreamshaper': restore_dreamshaper, 'moss': restore_moss,
               'triposr-source': restore_triposr_source, 'triposr-wheels': restore_triposr_wheels,
               'moss-wheels': restore_moss_wheels, 'setup-triposr': setup_triposr, 'setup-moss': setup_moss,
-              'rigby': restore_rigby, 'supertonic': restore_supertonic}[args.model](args.destination)
+              'rigby': restore_rigby, 'supertonic': restore_supertonic, 'setup-blender': setup_blender}[args.model](args.destination)
     print('Modèle vérifié et disponible :', result)
 
 if __name__ == '__main__':

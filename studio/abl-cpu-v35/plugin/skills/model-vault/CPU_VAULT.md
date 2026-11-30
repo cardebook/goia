@@ -14,6 +14,7 @@ python skills/model-vault/cpu_vault.py dreamshaper CHEMIN/dreamshaper.gguf
 python skills/model-vault/cpu_vault.py moss DOSSIER_MODELES_MOSS
 python skills/model-vault/cpu_vault.py rigby DOSSIER_STUDIO_RIGBY
 python skills/model-vault/cpu_vault.py supertonic NOUVEAU_DOSSIER_VOIX
+python skills/model-vault/cpu_vault.py setup-blender NOUVEAU_DOSSIER_BLENDER
 ```
 
 TripoSR (MIT, ~1,68 Go) et DreamShaper (CreativeML OpenRAIL-M et conditions du
@@ -29,6 +30,12 @@ officielle Sherpa-ONNX 2.0.3 (~132 Mo à télécharger), dont l'archive et les
 quatre fichiers correspondent aux empreintes du pack existant. Node.js est
 nécessaire ; le modèle est soumis à la licence BigScience Open RAIL-M. Le
 dossier cible doit être nouveau : aucun dossier existant n'est écrasé.
+
+`setup-blender` récupère Blender 4.5.1 Linux x86-64 depuis le miroir officiel
+NLUUG, contrôle l'empreinte du fichier exact déjà utilisé, puis l'installe dans
+un nouveau dossier. Prévoir environ 375 Mo de téléchargement et davantage
+d'espace pour l'extraction. Les autres plateformes utilisent leurs parcours
+Blender existants.
 
 Sur Linux x86-64, avec Python 3.12 et FFmpeg disponibles, les environnements
 de test peuvent aussi être reconstruits sans les archives de la bibliothèque :
@@ -59,6 +66,8 @@ poids manquants après validation de la demande. Mettre `auto_restore_cpu` à
 avec MOSS pour travailler sans téléchargement automatique.
 La génération vocale prédéfinie de DirectorForge restaure Supertonic lorsque
 son dossier configuré n'existe pas encore et que le téléchargement est permis.
+Pour la 3D, `blender_runtime_root` indique où installer Blender si l'exécutable
+configuré est absent ; l'installation automatique est limitée à Linux x86-64.
 
 Le moteur Rigby2D 0.6.1 et les passerelles principales de rendu CPU sont
 également préservés sur GitHub. `rigby` restaure 78 fichiers vérifiés dans
