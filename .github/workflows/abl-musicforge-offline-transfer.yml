@@ -1,0 +1,123 @@
+name: ABL MusicForge offline transfer
+on:
+  push:
+    branches: [abl-musicforge-offline-transfer-20261130]
+    paths: ['.github/workflows/abl-musicforge-offline-transfer.yml']
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch and verify original public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir source
+          gh release download abl-musicforge-ace15-cpu-v33 --repo cardebook/goia --dir source --pattern '*.part-*' --pattern 'ace-cpu-linux-x64-lts.tar.gz' --pattern 'PARTS.sha256' --pattern 'RUNTIME-LTS.sha256'
+          (cd source; sha256sum -c PARTS.sha256; sha256sum -c RUNTIME-LTS.sha256)
+          mkdir -p chunks
+          for f in source/*.part-*; do split -b 300M -d -a 2 "$f" "chunks/$(basename "$f").chunk-"; done
+          cp source/ace-cpu-linux-x64-lts.tar.gz source/*.sha256 chunks/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-runtime
+          path: |
+            chunks/*.tar.gz
+            chunks/*.sha256
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-lm-00
+          path: chunks/acestep-5Hz-lm-0.6B-Q8_0.gguf.part-000.chunk-00
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-lm-01
+          path: chunks/acestep-5Hz-lm-0.6B-Q8_0.gguf.part-000.chunk-01
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-lm-02
+          path: chunks/acestep-5Hz-lm-0.6B-Q8_0.gguf.part-000.chunk-02
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-dit0-00
+          path: chunks/acestep-v15-turbo-Q4_K_M.gguf.part-000.chunk-00
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-dit0-01
+          path: chunks/acestep-v15-turbo-Q4_K_M.gguf.part-000.chunk-01
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-dit0-02
+          path: chunks/acestep-v15-turbo-Q4_K_M.gguf.part-000.chunk-02
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-dit1-00
+          path: chunks/acestep-v15-turbo-Q4_K_M.gguf.part-001.chunk-00
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-dit1-01
+          path: chunks/acestep-v15-turbo-Q4_K_M.gguf.part-001.chunk-01
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-dit1-02
+          path: chunks/acestep-v15-turbo-Q4_K_M.gguf.part-001.chunk-02
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-embedding-00
+          path: chunks/Qwen3-Embedding-0.6B-Q8_0.gguf.part-000.chunk-00
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-embedding-01
+          path: chunks/Qwen3-Embedding-0.6B-Q8_0.gguf.part-000.chunk-01
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-embedding-02
+          path: chunks/Qwen3-Embedding-0.6B-Q8_0.gguf.part-000.chunk-02
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-vae-00
+          path: chunks/vae-BF16.gguf.part-000.chunk-00
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-vae-01
+          path: chunks/vae-BF16.gguf.part-000.chunk-01
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
