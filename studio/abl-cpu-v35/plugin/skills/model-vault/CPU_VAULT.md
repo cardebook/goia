@@ -13,6 +13,7 @@ python skills/model-vault/cpu_vault.py triposr DOSSIER_POIDS_TRIPOSR
 python skills/model-vault/cpu_vault.py dreamshaper CHEMIN/dreamshaper.gguf
 python skills/model-vault/cpu_vault.py moss DOSSIER_MODELES_MOSS
 python skills/model-vault/cpu_vault.py rigby DOSSIER_STUDIO_RIGBY
+python skills/model-vault/cpu_vault.py supertonic NOUVEAU_DOSSIER_VOIX
 ```
 
 TripoSR (MIT, ~1,68 Go) et DreamShaper (CreativeML OpenRAIL-M et conditions du
@@ -22,6 +23,12 @@ dépôts OpenMOSS épinglés ; les 16 fichiers sont vérifiés individuellement.
 Une voix de référence autorisée reste nécessaire pour le clonage. Respecter
 les licences de chaque modèle et ne pas confondre une restauration réussie
 avec une validation de qualité artistique.
+
+Supertonic 3 et son runtime WebAssembly sont restaurés depuis la release
+officielle Sherpa-ONNX 2.0.3 (~132 Mo à télécharger), dont l'archive et les
+quatre fichiers correspondent aux empreintes du pack existant. Node.js est
+nécessaire ; le modèle est soumis à la licence BigScience Open RAIL-M. Le
+dossier cible doit être nouveau : aucun dossier existant n'est écrasé.
 
 Sur Linux x86-64, avec Python 3.12 et FFmpeg disponibles, les environnements
 de test peuvent aussi être reconstruits sans les archives de la bibliothèque :
@@ -50,6 +57,8 @@ ImageForge depuis GitHub si `imageforge_runtime_root` est défini. Le clonage MO
 poids manquants après validation de la demande. Mettre `auto_restore_cpu` à
 `false` dans la configuration DirectorForge ou utiliser `--no-auto-restore`
 avec MOSS pour travailler sans téléchargement automatique.
+La génération vocale prédéfinie de DirectorForge restaure Supertonic lorsque
+son dossier configuré n'existe pas encore et que le téléchargement est permis.
 
 Le moteur Rigby2D 0.6.1 et les passerelles principales de rendu CPU sont
 également préservés sur GitHub. `rigby` restaure 78 fichiers vérifiés dans
@@ -60,7 +69,7 @@ dans cette copie du moteur ; conserver leurs fichiers d'origine.
 
 GitHub contient également les releases vérifiées déjà indiquées dans
 `MODELS.json`, notamment le runtime ImageForge et plusieurs autres modèles.
-Certaines ressources historiques, dont les modules optionnels Rigby et Supertonic, ne sont
+Certaines ressources historiques, dont les modules optionnels Rigby, ne sont
 pas encore couvertes par cette nouvelle restauration : conserver leurs copies
 et ne pas annoncer une migration complète de tous les composants. Les autres
 compétences, les projets et les données personnelles restent inchangés.

@@ -1,5 +1,8 @@
 import hashlib
 import importlib.util
+import io
+import json
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -211,6 +214,40 @@ class VaultTest(unittest.TestCase):
         project.run = mock.Mock()
         project.ensure_rigby()
         self.assertEqual(project.run.call_args.args[0], 'restore_rigby')
+
+    def test_supertonic_restores_verified_runtime(self):
+        archive = self.root/'voice.tar.bz2'
+        with tarfile.open(archive,'w:bz2') as tar:
+            info = tarfile.TarInfo('./voice/runtime.data')
+            info.size = len(self.data)
+            tar.addfile(info, io.BytesIO(self.data))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        meta = {'url': archive.as_uri(), 'sha256': digest, 'size': archive.stat().st_size,
+                'files': {'runtime.data': {'sha256': self.sha, 'size': len(self.data)}}}
+        with mock.patch.object(self.vault, 'SUPERTONIC', meta):
+            self.vault.restore_supertonic(self.root/'voice')
+        self.assertEqual((self.root/'voice/runtime/runtime.data').read_bytes(), self.data)
+        self.assertEqual(json.loads((self.root/'voice/SHA256.json').read_text()), {'runtime.data':self.sha})
+
+    def test_supertonic_does_not_overwrite_existing_directory(self):
+        dest = self.root/'voice'
+        dest.mkdir()
+        (dest/'existing').write_text('private')
+        with self.assertRaises(FileExistsError):
+            self.vault.restore_supertonic(dest)
+        self.assertEqual((dest/'existing').read_text(), 'private')
+
+    def test_director_restores_voice_runtime(self):
+        path = SCRIPT.parent.parent / 'director-forge' / 'autonomous.py'
+        spec = importlib.util.spec_from_file_location('autonomous', path)
+        director = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(director)
+        project = director.Project.__new__(director.Project)
+        project.root = self.root
+        project.cfg = {'skills_root': str(SCRIPT.parent.parent), 'voice_runtime': str(self.root/'voice')}
+        project.run = mock.Mock()
+        project.ensure_voice_runtime()
+        self.assertEqual(project.run.call_args.args[0], 'restore_supertonic')
 
 if __name__ == '__main__':
     unittest.main()

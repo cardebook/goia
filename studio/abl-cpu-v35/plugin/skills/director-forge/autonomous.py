@@ -91,6 +91,11 @@ class Project:
         required=('moteur/bin/rigby.js','moteur/src/core/model.js','moteur/src/core/pose.js','moteur/src/editor/raster.js','modules/abl.py','modules/render_range.mjs')
         if self.cfg.get('auto_restore_cpu',True) and not all((root/p).is_file() for p in required):
             self.run('restore_rigby',self.py('model-vault','cpu_vault.py','rigby',root),self.root/'model_vault',3600)
+    def ensure_voice_runtime(self):
+        root=self.p('voice_runtime')
+        required=('SHA256.json','runtime/sherpa-onnx-tts.js','runtime/sherpa-onnx-wasm-main-tts.js','runtime/sherpa-onnx-wasm-main-tts.data','runtime/sherpa-onnx-wasm-main-tts.wasm')
+        if self.cfg.get('auto_restore_cpu',True) and not all((root/p).is_file() for p in required):
+            self.run('restore_supertonic',self.py('model-vault','cpu_vault.py','supertonic',root),self.root/'model_vault',3600)
     def check(self):
         for a in self.artifacts.values():
             p=(self.root/a['path']).resolve()
@@ -132,6 +137,7 @@ class Project:
         import numpy as np
         padw=1920-im.width;padh=1080-im.height;Image.fromarray(np.pad(np.array(im),((padh//2,padh-padh//2),(padw//2,padw-padw//2),(0,0)),mode='reflect')).save(hd);self.accept('upscale',upscaled=up,reference_hd=hd);return hd
     def voice(self,p):
+        self.ensure_voice_runtime()
         f=self.root/'voiceforge';f.mkdir();vp=f/'voice_plan.json';raw=f/'voice.wav';master=f/'master.wav'
         save(vp,{'voice':p['voice'],'emotion':'neutral','experimental_tag':False,'speed':.98,'pitch_semitones':0,'pause_ms':0,'steps':10,'lines':[p['dialogue']]})
         self.run('voiceforge',self.py('voiceforge','direct_voice.py','--runtime',self.p('voice_runtime'),'--plan',vp,'--output',raw,'--accept-license'),f,180)

@@ -11,6 +11,7 @@ import platform
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
@@ -32,6 +33,17 @@ DREAMSHAPER = {
 MOSS_REPOS = {
     'MOSS-Audio-Tokenizer-Nano-ONNX': 'ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae',
     'MOSS-TTS-Nano-100M-ONNX': '1a901c370ea95b087bb36ed0b6e227c51c9801ef',
+}
+SUPERTONIC = {
+    'url': 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-wasm-simd-2.0.3-sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2',
+    'sha256': '93d129dc4ab79f0bc3cbdd86a32a143ff40724e761df9a1f7eb360456bf626b7',
+    'size': 132117599,
+    'files': {
+        'sherpa-onnx-tts.js': {'sha256': 'bf7ddc328d63eb26b933c8beba8a933edd21a37209e9049354375d604fc0c2b3', 'size': 41427},
+        'sherpa-onnx-wasm-main-tts.data': {'sha256': 'c0d883ea0d96e11567e78547b8ee789302324f268af949e5a779f7f8651a8203', 'size': 145300764},
+        'sherpa-onnx-wasm-main-tts.js': {'sha256': 'c50224c678405a09a78d8038628bc5d6887495d7ce3d81eff53421fca6d19a08', 'size': 83913},
+        'sherpa-onnx-wasm-main-tts.wasm': {'sha256': '724ab167ff5d93e1fdcc1744bd78fca3a0aaf94fc2b263ef9ff2ea5116781833', 'size': 13743323},
+    },
 }
 
 def sha256(path):
@@ -157,6 +169,43 @@ def restore_rigby(directory):
         list(pool.map(one, entries))
     return directory
 
+def restore_supertonic(directory):
+    directory = Path(directory).resolve()
+    if directory.exists():
+        raise FileExistsError('Dossier de voix déjà présent : ' + str(directory))
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='abl-supertonic-', dir=directory.parent) as temp:
+        temp = Path(temp)
+        archive = temp / 'supertonic.tar.bz2'
+        ensure_file(SUPERTONIC['url'], archive, SUPERTONIC['sha256'], SUPERTONIC['size'])
+        root = temp / 'voice'
+        runtime = root / 'runtime'
+        runtime.mkdir(parents=True)
+        seen = set()
+        with tarfile.open(archive, 'r|bz2') as tar:
+            for member in tar:
+                name = PurePosixPath(member.name).name
+                if name not in SUPERTONIC['files']:
+                    continue
+                spec = SUPERTONIC['files'][name]
+                if name in seen or not member.isfile() or member.size != spec['size']:
+                    raise ValueError('Archive de voix non conforme : ' + name)
+                seen.add(name)
+                digest = hashlib.sha256()
+                with tar.extractfile(member) as src, (runtime / name).open('xb') as dst:
+                    while block := src.read(1024 * 1024):
+                        dst.write(block)
+                        digest.update(block)
+                if digest.hexdigest() != spec['sha256']:
+                    raise ValueError('Empreinte de voix incorrecte : ' + name)
+        if seen != set(SUPERTONIC['files']):
+            raise ValueError('Archive de voix incomplète')
+        (root / 'SHA256.json').write_text(json.dumps({n: s['sha256'] for n, s in SUPERTONIC['files'].items()}, indent=2) + '\n', encoding='utf-8')
+        if directory.exists():
+            raise FileExistsError(directory)
+        os.rename(root, directory)
+    return directory
+
 def pypi_wheel_url(item):
     filename = item['filename']
     project, version = filename.split('-')[:2]
@@ -265,13 +314,13 @@ def setup_moss(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('model', choices=('triposr', 'dreamshaper', 'moss', 'triposr-source', 'triposr-wheels', 'moss-wheels', 'setup-triposr', 'setup-moss', 'rigby'))
+    parser.add_argument('model', choices=('triposr', 'dreamshaper', 'moss', 'triposr-source', 'triposr-wheels', 'moss-wheels', 'setup-triposr', 'setup-moss', 'rigby', 'supertonic'))
     parser.add_argument('destination', type=Path)
     args = parser.parse_args()
     result = {'triposr': restore_triposr, 'dreamshaper': restore_dreamshaper, 'moss': restore_moss,
               'triposr-source': restore_triposr_source, 'triposr-wheels': restore_triposr_wheels,
               'moss-wheels': restore_moss_wheels, 'setup-triposr': setup_triposr, 'setup-moss': setup_moss,
-              'rigby': restore_rigby}[args.model](args.destination)
+              'rigby': restore_rigby, 'supertonic': restore_supertonic}[args.model](args.destination)
     print('Modèle vérifié et disponible :', result)
 
 if __name__ == '__main__':
