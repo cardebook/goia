@@ -1,0 +1,66 @@
+name: ABL MusicForge western original
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-musicforge-western-v33.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  music:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OMP_NUM_THREADS: 4
+      OPENBLAS_NUM_THREADS: 4
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore verified release
+        run: |
+          set -euo pipefail
+          mkdir source models runtime test
+          gh release download abl-musicforge-ace15-cpu-v33 --dir source --pattern '*.part-*' --pattern 'PARTS.sha256' --pattern 'PROVENANCE.json' --pattern 'ace-cpu-linux-x64-lts.tar.gz' --pattern 'RUNTIME-LTS.sha256'
+          (cd source; sha256sum -c PARTS.sha256; sha256sum -c RUNTIME-LTS.sha256)
+          python - <<'PY'
+          import json,hashlib,shutil,pathlib
+          p=json.load(open('source/PROVENANCE.json'))
+          for name,info in p['files'].items():
+              f=pathlib.Path('models')/name
+              with f.open('wb') as out:
+                  for src in sorted(pathlib.Path('source').glob(name+'.part-*')):
+                      with src.open('rb') as r:shutil.copyfileobj(r,out)
+              with f.open('rb') as r:assert hashlib.file_digest(r,'sha256').hexdigest()==info['sha256']
+          PY
+          tar -xzf source/ace-cpu-linux-x64-lts.tar.gz -C runtime
+      - name: Actual CPU inference
+        run: |
+          set -euo pipefail
+          ROOT="$PWD"
+          cd test
+          cat > request.json <<'JSON'
+          {"caption":"Original cinematic American frontier western instrumental, dusty cowboy riding into sunset, expressive harmonica lead, human whistled melody without words, twangy acoustic steel-string guitar and tremolo electric guitar, galloping horse-rhythm percussion, deep bass, spacious desert reverb, dramatic rising orchestral strings, memorable original theme and resolved ending, no sung vocals","lyrics":"[Instrumental]","duration":30,"bpm":112,"keyscale":"E minor","timesignature":"4","vocal_language":"unknown","seed":301126,"task_type":"text2music","lm_model":"acestep-5Hz-lm-0.6B-Q8_0.gguf","synth_model":"acestep-v15-turbo-Q4_K_M.gguf","output_format":"wav16","inference_steps":8,"use_cot_caption":false}
+          JSON
+          "$ROOT/runtime/ace-lm" --models "$ROOT/models" --request request.json --device CPU > lm.log 2>&1 || { tail -60 lm.log; exit 1; }
+          "$ROOT/runtime/ace-synth" --models "$ROOT/models" --request request0.json --device CPU --vae-chunk 256 --vae-overlap 32 > synth.log 2>&1 || { tail -60 synth.log; exit 1; }
+          python - <<'PY'
+          import json,wave,pathlib,array,math
+          p=next(pathlib.Path('.').glob('*.wav'))
+          with wave.open(str(p),'rb') as w:
+              sr=w.getframerate();n=w.getnframes();ch=w.getnchannels();width=w.getsampwidth();a=array.array('h',w.readframes(n))
+          rms=math.sqrt(sum(x*x for x in a)/len(a))
+          assert sr==48000 and ch==2 and width==2 and 29<=n/sr<=31 and rms>20
+          pathlib.Path('TEST_RESULTS.json').write_text(json.dumps({'inference':'ACE-Step actual LM + DiT + VAE CPU portable LTS','seconds':n/sr,'sample_rate':sr,'channels':ch,'rms':rms,'peak':max(map(abs,a)),'file':p.name},indent=2))
+          print(pathlib.Path('TEST_RESULTS.json').read_text())
+          p.rename('Western_Au_Bon_Livre.wav')
+          PY
+          ffmpeg -v error -y -i Western_Au_Bon_Livre.wav -c:a libmp3lame -b:a 320k -metadata title='La piste du soleil couchant' Western_Au_Bon_Livre.mp3
+          ffprobe -v error -show_streams -show_format -of json Western_Au_Bon_Livre.mp3 > mp3_probe.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: musicforge-western-original
+          path: test/
