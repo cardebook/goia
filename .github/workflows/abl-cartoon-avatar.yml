@@ -88,7 +88,7 @@ jobs:
           export AMPIXA_TH_WEIGHTS="$PWD/weights"
           espeak-ng -v fr -s 150 -w result/french-test.wav 'Bonjour, je suis un test.'
           python - <<'PY'
-                    from ampixa_talkinghead import Avatar
+          from ampixa_talkinghead import Avatar
           import onnxruntime,json,time
           from pathlib import Path
           assert 'CPUExecutionProvider' in onnxruntime.get_available_providers()
