@@ -1,0 +1,119 @@
+name: ABL ImageForge to AvatarForge cartoon CPU
+on:
+  push:
+    branches: [abl-cartoon-avatar-20261201]
+    paths: ['.github/workflows/abl-cartoon-avatar.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned public engine and system dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg espeak-ng libegl1 libgl1 libgles2 libglx0 libglib2.0-0t64
+          python -m pip install 'ampixa-talkinghead @ git+https://github.com/Ampixa/talkinghead.git@973b8d41c6bdc8f464608cd76da53d8da4c2dbbe'
+          mkdir -p result
+          python -m pip freeze > result/dependencies.txt
+      - name: Fetch and verify official models
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from huggingface_hub import HfApi, hf_hub_download
+          from pathlib import Path
+          import hashlib,json
+          repo='ampixa/talkinghead'
+          rev='4b65dd2b5df7c69264302a086d09dd999f26a185'
+          root=Path('weights')
+          required={'common/defaults.json','common/defaults.npz','common/face_landmarker.task', *('web/'+n+'.onnx' for n in ('motion_extractor','appearance','hubert_body','hubert_out','lmdm','stitch','warp','decoder'))}
+          info=HfApi().model_info(repo,revision=rev,files_metadata=True)
+          assert info.sha==rev
+          files={}
+          for s in info.siblings:
+              n=s.rfilename
+              if not(n in required or n.startswith('web/') or n in ('LICENSE','NOTICE','README.md','MANIFEST.json')): continue
+              p=Path(hf_hub_download(repo,n,revision=rev,local_dir=root))
+              data=p.read_bytes()
+              assert len(data)==s.size,n
+              sha=hashlib.sha256(data).hexdigest()
+              if s.lfs: assert sha==s.lfs.sha256,n
+              else: assert hashlib.sha1(('blob '+str(len(data))+'\0').encode()+data).hexdigest()==s.blob_id,n
+              files[n]={'size':len(data),'sha256':sha}
+          assert required<=set(files),required-set(files)
+          receipt={'repo':repo,'revision':rev,'files':files}
+          (root/'abl_verified_weights.json').write_text(json.dumps(receipt,indent=2))
+          Path('result/weights_receipt.json').write_text(json.dumps(receipt,indent=2))
+          print('Verified',len(files),'files',sum(f['size'] for f in files.values()),'bytes')
+          PY
+      - name: Generate original stylized 3D boy portrait with ImageForge CPU
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/cardebook/goia/releases/download/abl-imageforge-multicpu-3be2378/imageforge-multicpu-linux-x64.zip -o sd.zip
+          echo '01e1c773c1bc2a6276952f6dbd13294e58b7255c659b4a770086934c4e8fad3a  sd.zip' | sha256sum -c -
+          unzip -q sd.zip -d sd
+          BIN=$(find "$PWD/sd" -type f -name sd-cli -print -quit)
+          test -n "$BIN"
+          chmod +x "$BIN"
+          export LD_LIBRARY_PATH="$(dirname "$BIN"):${LD_LIBRARY_PATH:-}"
+          "$BIN" --version
+          curl -fL --retry 3 https://huggingface.co/darkmaniac7/TokForge-DreamShaper-LCM-GGUF-q4/resolve/1a3a27b1a0cb5fbec3950ee436a824945ce8e8d7/dreamshaper-7-lcm-q4_0.gguf -o dreamshaper.gguf
+          echo '8b080d29432a3185936585971cca09236eea3a018161dd0af11b6f59b5dc4dfb  dreamshaper.gguf' | sha256sum -c -
+          for seed in 6043 6044; do
+            "$BIN" -m dreamshaper.gguf -p 'beautiful cinematic stylized 3D animated movie character, young boy with short blond hair, blue eyes, green hoodie, friendly slight CLOSED MOUTH smile, straight frontal face looking directly at camera, symmetrical eyes, shoulders and whole head visible, close-up portrait, smooth rounded expressive face, professional soft studio lighting, plain teal background, high quality 3D render' -n 'open mouth, visible teeth, profile, side view, cropped head, adult, photorealistic, extra eyes, text, logo' -W 512 -H 512 --steps 8 --seed "$seed" -t 4 --sampling-method lcm --scheduler lcm --cfg-scale 1.5 -o "result/portrait-$seed.png"
+          done
+          rm dreamshaper.gguf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imageforge-cartoon-portraits
+          path: result/portrait-*.png
+          retention-days: 7
+          if-no-files-found: error
+      - name: Animate generated boy with AvatarForge neural CPU
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+          AMPIXA_TH_NETWORK_BACKEND: onnx
+        run: |
+          set -euo pipefail
+          export AMPIXA_TH_WEIGHTS="$PWD/weights"
+          espeak-ng -v fr -s 150 -w result/french-test.wav 'Bonjour, je suis un test.'
+          python - <<'PY'
+                    from ampixa_talkinghead import Avatar
+          import onnxruntime,json,time
+          from pathlib import Path
+          assert 'CPUExecutionProvider' in onnxruntime.get_available_providers()
+          t=time.monotonic()
+          errors=[]
+          for photo in sorted(Path('result').glob('portrait-*.png')):
+              try:
+                  avatar=Avatar(str(photo),renderer='onnx-cpu',network_backend='onnx')
+                  break
+              except Exception as e:
+                  errors.append(str(photo)+': '+str(e))
+          else:
+              raise RuntimeError('No valid generated face: '+repr(errors))
+          import shutil
+          shutil.copyfile(photo,'result/portrait.png')
+          avatar.speak('result/french-test.wav','result/french-test.mp4',emotion='happy',head_motion=.7,gestures='auto',seed=1)
+          assert avatar.last_stats.get('backend')=='onnx-cpu',avatar.last_stats
+          Path('result/report.json').write_text(json.dumps({'backend':'onnx-cpu','elapsed_seconds':time.monotonic()-t,'stats':avatar.last_stats,'voice':'espeak synthetic French test only','visual_review':'pending'},default=str,indent=2))
+          print(avatar.last_stats)
+          PY
+          ffprobe -v error -show_format -show_streams -of json result/french-test.mp4 > result/ffprobe.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: abl-cartoon-avatar-results
+          path: result/
+          retention-days: 7
+          if-no-files-found: warn
