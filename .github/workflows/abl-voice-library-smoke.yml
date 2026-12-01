@@ -1,0 +1,79 @@
+name: ABL Voice Library V1.4 verification
+on:
+  push:
+    branches: [abl-audio-studio-browser-smoke-20261201]
+    paths: ['.github/workflows/abl-voice-library-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - name: Verify published voice demos and native players
+        run: |
+          set -euo pipefail
+          mkdir -p result
+          python - <<'PY'
+          import json, pathlib, time, urllib.request, wave, io, hashlib
+          from playwright.sync_api import sync_playwright
+          url='https://aubonlivre-audio-studio.onrender.com/'
+          result=pathlib.Path('result')
+          for _ in range(120):
+              try:
+                  with urllib.request.urlopen(url+'?check='+str(time.time()),timeout=15) as r:
+                      if 'V1.4 · CPU local' in r.read().decode():break
+              except Exception:pass
+              time.sleep(10)
+          else:raise RuntimeError('V1.4 not deployed')
+          with urllib.request.urlopen(url+'voice-samples/manifest.json',timeout=30) as r:
+              manifest=json.load(r)
+          assert len(manifest['samples'])==10
+          assert {x['id'] for x in manifest['samples']}=={f'{g}{i}' for g in 'FM' for i in range(1,6)}
+          hashes=set()
+          for entry in manifest['samples']:
+              with urllib.request.urlopen(url+'voice-samples/'+entry['filename'],timeout=30) as r:
+                  data=r.read()
+              with wave.open(io.BytesIO(data)) as w:
+                  assert w.getframerate()==44100 and w.getnchannels()==1 and w.getsampwidth()==2
+                  assert w.getnframes()>44100 and any(w.readframes(w.getnframes()))
+              hashes.add(hashlib.sha256(data).hexdigest())
+              print(entry['id'],entry['name'],entry.get('register'),entry['seconds'])
+          assert len(hashes)==10,'Voice demos are not distinct'
+          (result/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
+          with sync_playwright() as p:
+              browser=p.chromium.launch(channel='chrome',headless=True,args=['--no-sandbox'])
+              page=browser.new_page(viewport={'width':1360,'height':1000})
+              # Verify voice demo playback without loading speech or director weights.
+              page.route('**/engine/model-*.bin*',lambda route:route.abort())
+              page.route('**/phonemis/phonemizer_fr.bin*',lambda route:route.abort())
+              page.route('**/huggingface.co/**',lambda route:route.abort())
+              page.goto(url+'?v=1.4',wait_until='domcontentloaded',timeout=90000)
+              page.wait_for_function("document.querySelectorAll('#voices .voice-card').length === 10")
+              assert page.locator('#voices audio').count()==10
+              page.locator('[data-voice-filter="F"]').click()
+              assert page.locator('#voices .voice-card:visible').count()==5
+              page.locator('[data-select-voice="F2"]').click()
+              assert page.locator('#defaultVoice').input_value()=='F2'
+              assert page.locator('[data-voice="F2"]').evaluate("e => e.classList.contains('selected')")
+              player=page.locator('[data-voice="F2"] audio')
+              player.evaluate("""async a => { await a.play(); }""")
+              page.wait_for_function("document.querySelector('[data-voice=F2] audio').currentTime > 0.1")
+              player.evaluate("a => a.pause()")
+              page.locator('[data-voice-filter="all"]').click()
+              assert page.locator('#voices .voice-card:visible').count()==10
+              page.screenshot(path=str(result/'catalog.png'),full_page=True)
+              browser.close()
+          print('All ten real WAV demos, filter, selection, and independent browser playback passed')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-library-v14
+          path: result/
+          retention-days: 7
+          if-no-files-found: warn
