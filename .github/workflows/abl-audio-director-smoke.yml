@@ -8,7 +8,7 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -87,21 +87,23 @@ jobs:
           url='https://aubonlivre-audio-studio.onrender.com/'
           result=pathlib.Path('result')
           # Avoid treating an older deployment as the new version.
-          for _ in range(60):
+          for _ in range(90):
               try:
                   with urllib.request.urlopen(url+'?check='+str(time.time()),timeout=15) as r:
-                      if 'id="autoBook"' in r.read().decode():break
+                      if 'V1.2.1 · CPU local' in r.read().decode():break
               except Exception:pass
               time.sleep(10)
-          else:raise RuntimeError('V1.2 is not live')
+          else:raise RuntimeError('V1.2.1 is not live')
           logs=[]
           with sync_playwright() as p:
               browser=p.chromium.launch(channel='chrome',headless=True,args=['--no-sandbox'])
               page=browser.new_page(accept_downloads=True)
               page.on('console',lambda msg: logs.append(msg.type+': '+msg.text))
               page.on('pageerror',lambda err: logs.append('ERROR: '+str(err)))
+                  page.on('requestfailed',lambda req: logs.append('FAILED: '+req.url+' '+str(req.failure)))
+                  page.on('response',lambda res: logs.append('HTTP '+str(res.status)+': '+res.url) if res.status>=400 else None)
               try:
-                  page.goto(url,wait_until='domcontentloaded',timeout=90000)
+                  page.goto(url+'?v=1.2.1',wait_until='domcontentloaded',timeout=90000)
                   text='La porte grinça dans le silence de la nuit.\n— Ne me laisse pas seule ! murmura Marie, terrifiée.\n— Tout va bien, Marie, répondit Paul avec tendresse.'
                   page.locator('#source').fill(text)
                   page.locator('#rights').check()
