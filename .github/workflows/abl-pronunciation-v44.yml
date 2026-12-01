@@ -1,0 +1,628 @@
+name: ABL V44 French neural phonetics and VoiceForge A-B
+on:
+  push:
+    branches: [abl-audiobook-v43-20261201]
+    paths: ['.github/workflows/abl-pronunciation-v44.yml']
+permissions:
+  contents: read
+jobs:
+  narration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Restore verified original VoiceForge
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          mkdir -p skills/audiobook-forge skills/voiceforge result
+          cat > cpu_vault.py <<'ABL_VAULT'
+          #!/usr/bin/env python3
+          """Restore pinned CPU models from their public upstream hosts; inference stays local."""
+          import argparse
+          import base64
+          import concurrent.futures
+          import hashlib
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          import platform
+          import re
+          import subprocess
+          import sys
+          import tarfile
+          import tempfile
+          from urllib.parse import quote, urlparse
+          from urllib.request import Request, urlopen
+          
+          HERE = Path(__file__).resolve().parent
+          SKILLS = HERE.parent
+          TRIPOSR_CONFIG = SKILLS / 'animation-studio' / 'triposr_config.yaml'
+          HF = 'https://huggingface.co/'
+          TRIPOSR = {
+              'url': HF + 'stabilityai/TripoSR/resolve/5b521936b01fbe1890f6f9baed0254ab6351c04a/model.ckpt?download=true',
+              'sha256': '429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee',
+              'size': 1677246742,
+          }
+          DREAMSHAPER = {
+              'url': HF + 'darkmaniac7/TokForge-DreamShaper-LCM-GGUF-q4/resolve/1a3a27b1a0cb5fbec3950ee436a824945ce8e8d7/dreamshaper-7-lcm-q4_0.gguf?download=true',
+              'sha256': '8b080d29432a3185936585971cca09236eea3a018161dd0af11b6f59b5dc4dfb',
+              'size': 1625041920,
+          }
+          MOSS_REPOS = {
+              'MOSS-Audio-Tokenizer-Nano-ONNX': 'ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae',
+              'MOSS-TTS-Nano-100M-ONNX': '1a901c370ea95b087bb36ed0b6e227c51c9801ef',
+          }
+          SUPERTONIC = {
+              'url': 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-wasm-simd-2.0.3-sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2',
+              'sha256': '93d129dc4ab79f0bc3cbdd86a32a143ff40724e761df9a1f7eb360456bf626b7',
+              'size': 132117599,
+              'files': {
+                  'sherpa-onnx-tts.js': {'sha256': 'bf7ddc328d63eb26b933c8beba8a933edd21a37209e9049354375d604fc0c2b3', 'size': 41427},
+                  'sherpa-onnx-wasm-main-tts.data': {'sha256': 'c0d883ea0d96e11567e78547b8ee789302324f268af949e5a779f7f8651a8203', 'size': 145300764},
+                  'sherpa-onnx-wasm-main-tts.js': {'sha256': 'c50224c678405a09a78d8038628bc5d6887495d7ce3d81eff53421fca6d19a08', 'size': 83913},
+                  'sherpa-onnx-wasm-main-tts.wasm': {'sha256': '724ab167ff5d93e1fdcc1744bd78fca3a0aaf94fc2b263ef9ff2ea5116781833', 'size': 13743323},
+              },
+          }
+          BLENDER = {
+              'url': 'https://ftp.nluug.nl/graphics/blender/release/Blender4.5/blender-4.5.1-linux-x64.tar.xz',
+              'sha256': '085a7ed4ed80c3cb66783bad76f236f39897de5d33884abd133e0c6db94c0f14',
+              'size': 375503560,
+          }
+          
+          def sha256(path):
+              with Path(path).open('rb') as source:
+                  return hashlib.file_digest(source, 'sha256').hexdigest()
+          
+          def ensure_file(url, destination, expected, size=None):
+              """Stream to a temporary file, verify, then publish atomically without overwrite."""
+              if not re.fullmatch(r'[0-9a-f]{64}', expected):
+                  raise ValueError('Empreinte SHA-256 invalide')
+              destination = Path(destination)
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              def valid_existing():
+                  if destination.is_symlink() or not destination.is_file():
+                      raise ValueError('Chemin de modèle existant invalide : ' + str(destination))
+                  if (size is not None and destination.stat().st_size != size) or sha256(destination) != expected:
+                      raise ValueError('Fichier existant différent : ' + str(destination))
+              if destination.exists() or destination.is_symlink():
+                  valid_existing()
+                  return 'cached'
+              temp_name = None
+              try:
+                  with tempfile.NamedTemporaryFile(prefix='.abl-download-', dir=destination.parent, delete=False) as target:
+                      temp_name = target.name
+                      request = Request(url, headers={'User-Agent': 'AuBonLivre-CPU-Vault/1.0', 'Accept-Encoding': 'identity'})
+                      with urlopen(request, timeout=120) as source:
+                          digest = hashlib.sha256()
+                          total = 0
+                          while True:
+                              block = source.read(1024 * 1024)
+                              if not block:
+                                  break
+                              total += len(block)
+                              if size is not None and total > size:
+                                  raise ValueError('Fichier téléchargé trop volumineux')
+                              target.write(block)
+                              digest.update(block)
+                  if (size is not None and total != size) or digest.hexdigest() != expected:
+                      raise ValueError('Fichier téléchargé non conforme : ' + destination.name)
+                  try:
+                      os.link(temp_name, destination)
+                  except FileExistsError:
+                      valid_existing()
+                      return 'cached'
+                  return 'downloaded'
+              finally:
+                  if temp_name:
+                      Path(temp_name).unlink(missing_ok=True)
+          
+          def restore_triposr(directory):
+              directory = Path(directory)
+              ensure_file(TRIPOSR['url'], directory / 'model.ckpt', TRIPOSR['sha256'], TRIPOSR.get('size'))
+              ensure_file(TRIPOSR_CONFIG.as_uri(), directory / 'config.yaml', sha256(TRIPOSR_CONFIG))
+              return directory
+          
+          def restore_dreamshaper(path):
+              ensure_file(DREAMSHAPER['url'], path, DREAMSHAPER['sha256'], DREAMSHAPER['size'])
+              return Path(path)
+          
+          def moss_entries():
+              return json.loads((SKILLS / 'voiceforge' / 'moss_cpu' / 'MODELS.sha256.json').read_text(encoding='utf-8'))
+          
+          def moss_url(folder, filename):
+              return HF + 'OpenMOSS-Team/' + folder + '/resolve/' + MOSS_REPOS[folder] + '/' + quote(filename) + '?download=true'
+          
+          def restore_moss(directory):
+              directory = Path(directory)
+              entries = moss_entries()
+              validated = []
+              for path, expected in entries.items():
+                  rel = PurePosixPath(path)
+                  if len(rel.parts) != 2 or rel.parts[0] not in MOSS_REPOS or rel.parts[1] in ('.', '..') or '\\' in path:
+                      raise ValueError('Chemin de modèle MOSS invalide : ' + path)
+                  validated.append((rel, expected))
+              for rel, expected in validated:
+                  ensure_file(moss_url(rel.parts[0], rel.parts[1]), directory.joinpath(*rel.parts), expected)
+              return directory
+          
+          def source_manifest():
+              return json.loads((HERE / 'TRIPOSR_SOURCE.json').read_text(encoding='utf-8'))
+          
+          def source_url(path):
+              commit = source_manifest()['commit']
+              return 'https://raw.githubusercontent.com/cardebook/goia/' + commit + '/studio/abl-cpu-v35/' + path
+          
+          def safe_relative(path):
+              rel = PurePosixPath(path)
+              if not rel.parts or rel.is_absolute() or '..' in rel.parts or '\\' in path or ':' in path:
+                  raise ValueError('Chemin de fichier invalide : ' + path)
+              return rel
+          
+          def restore_triposr_source(directory):
+              directory = Path(directory).resolve()
+              entries = source_manifest()['source']
+              for entry in entries:
+                  safe_relative(entry['path'])
+              for entry in entries:
+                  rel = safe_relative(entry['path'])
+                  target = directory.joinpath(*rel.parts)
+                  if not target.resolve().is_relative_to(directory):
+                      raise ValueError('Chemin source hors du dossier de destination')
+                  ensure_file(source_url('vendor/TripoSR/' + entry['path']), target, entry['sha256'], entry['size'])
+              return directory
+          
+          def rigby_manifest():
+              return json.loads((HERE / 'RIGBY_SOURCE.json').read_text(encoding='utf-8'))
+          
+          def rigby_url(path):
+              commit = rigby_manifest()['commit']
+              return 'https://raw.githubusercontent.com/cardebook/goia/' + commit + '/studio/abl-cpu-v35/rigby/' + path
+          
+          def restore_rigby(directory):
+              directory = Path(directory).resolve()
+              entries = rigby_manifest()['files']
+              for entry in entries:
+                  rel = safe_relative(entry['path'])
+                  if not directory.joinpath(*rel.parts).resolve().is_relative_to(directory):
+                      raise ValueError('Chemin Rigby hors du dossier de destination')
+              def one(entry):
+                  rel = safe_relative(entry['path'])
+                  ensure_file(rigby_url(entry['path']), directory.joinpath(*rel.parts), entry['sha256'], entry['size'])
+              with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                  list(pool.map(one, entries))
+              return directory
+          
+          def restore_supertonic(directory):
+              directory = Path(directory).resolve()
+              if directory.exists():
+                  raise FileExistsError('Dossier de voix déjà présent : ' + str(directory))
+              directory.parent.mkdir(parents=True, exist_ok=True)
+              with tempfile.TemporaryDirectory(prefix='abl-supertonic-', dir=directory.parent) as temp:
+                  temp = Path(temp)
+                  archive = temp / 'supertonic.tar.bz2'
+                  ensure_file(SUPERTONIC['url'], archive, SUPERTONIC['sha256'], SUPERTONIC['size'])
+                  root = temp / 'voice'
+                  runtime = root / 'runtime'
+                  runtime.mkdir(parents=True)
+                  seen = set()
+                  with tarfile.open(archive, 'r|bz2') as tar:
+                      for member in tar:
+                          name = PurePosixPath(member.name).name
+                          if name not in SUPERTONIC['files']:
+                              continue
+                          spec = SUPERTONIC['files'][name]
+                          if name in seen or not member.isfile() or member.size != spec['size']:
+                              raise ValueError('Archive de voix non conforme : ' + name)
+                          seen.add(name)
+                          digest = hashlib.sha256()
+                          with tar.extractfile(member) as src, (runtime / name).open('xb') as dst:
+                              while block := src.read(1024 * 1024):
+                                  dst.write(block)
+                                  digest.update(block)
+                          if digest.hexdigest() != spec['sha256']:
+                              raise ValueError('Empreinte de voix incorrecte : ' + name)
+                  if seen != set(SUPERTONIC['files']):
+                      raise ValueError('Archive de voix incomplète')
+                  (root / 'SHA256.json').write_text(json.dumps({n: s['sha256'] for n, s in SUPERTONIC['files'].items()}, indent=2) + '\n', encoding='utf-8')
+                  if directory.exists():
+                      raise FileExistsError(directory)
+                  os.rename(root, directory)
+              return directory
+          
+          def pypi_wheel_url(item):
+              filename = item['filename']
+              project, version = filename.split('-')[:2]
+              request = Request('https://pypi.org/pypi/' + quote(project) + '/' + quote(version) + '/json',
+                                headers={'User-Agent': 'AuBonLivre-CPU-Vault/1.0'})
+              with urlopen(request, timeout=120) as response:
+                  metadata = json.load(response)
+              matches = [x for x in metadata['urls'] if x['filename'] == filename and
+                         x['digests']['sha256'] == item['sha256'] and x['size'] == item['size']]
+              if len(matches) != 1:
+                  raise ValueError('Dépendance absente ou différente sur PyPI : ' + filename)
+              url = matches[0]['url']
+              parsed = urlparse(url)
+              if parsed.scheme != 'https' or parsed.hostname != 'files.pythonhosted.org':
+                  raise ValueError('Hôte de téléchargement PyPI inattendu')
+              return url
+          
+          def restore_triposr_wheels(directory):
+              directory = Path(directory).resolve()
+              directory.mkdir(parents=True, exist_ok=True)
+              manifest = source_manifest()
+              def one(item):
+                  filename = item['filename']
+                  if safe_relative(filename).name != filename:
+                      raise ValueError('Nom de wheel invalide')
+                  target = directory / filename
+                  if target.exists() or target.is_symlink():
+                      ensure_file('', target, item['sha256'], item['size'])
+                      return
+                  if filename.startswith(('antlr4_python3_runtime-', 'torchmcubes-')):
+                      key = filename.split('-')[0]
+                      encoded = manifest['bundled_wheels'][key]
+                      with tempfile.TemporaryDirectory(prefix='abl-wheel-', dir=directory) as temp:
+                          archive = Path(temp) / 'wheel.base64'
+                          ensure_file(source_url(encoded['path']), archive, encoded['sha256'], encoded['size'])
+                          decoded = Path(temp) / filename
+                          decoded.write_bytes(base64.b64decode(archive.read_bytes()))
+                          ensure_file(decoded.as_uri(), target, item['sha256'], item['size'])
+                  elif filename.startswith('torch-'):
+                      url = 'https://download.pytorch.org/whl/cpu/' + quote(filename)
+                      ensure_file(url, target, item['sha256'], item['size'])
+                  else:
+                      ensure_file(pypi_wheel_url(item), target, item['sha256'], item['size'])
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  list(pool.map(one, manifest['wheels']))
+              return directory
+          
+          def moss_wheels_manifest():
+              return json.loads((HERE / 'MOSS_LINUX_WHEELS.json').read_text(encoding='utf-8'))
+          
+          def restore_moss_wheels(directory):
+              directory = Path(directory).resolve()
+              directory.mkdir(parents=True, exist_ok=True)
+              def one(item):
+                  filename = item['filename']
+                  if safe_relative(filename).name != filename:
+                      raise ValueError('Nom de wheel invalide')
+                  target = directory / filename
+                  if target.exists() or target.is_symlink():
+                      ensure_file('', target, item['sha256'], item['size'])
+                  else:
+                      ensure_file(pypi_wheel_url(item), target, item['sha256'], item['size'])
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  list(pool.map(one, moss_wheels_manifest()))
+              return directory
+          
+          def setup_runtime(directory, kind):
+              if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'AMD64') or sys.version_info[:2] != (3, 12):
+                  raise RuntimeError('Installation automatique testée pour Linux x86-64 avec Python 3.12')
+              root = Path(directory).resolve()
+              marker = root / 'abl-runtime.json'
+              venv = root / 'venv'
+              if venv.exists() and not marker.is_file():
+                  raise FileExistsError('Environnement existant non géré : ' + str(venv))
+              if marker.exists():
+                  state = json.loads(marker.read_text(encoding='utf-8'))
+                  if state.get('kind') != kind:
+                      raise ValueError('Cet environnement appartient à un autre moteur')
+              root.mkdir(parents=True, exist_ok=True)
+              marker.write_text(json.dumps({'kind': kind, 'status': 'preparing'}, indent=2) + '\n', encoding='utf-8')
+              if kind == 'triposr':
+                  restore_triposr_source(root / 'source' / 'TripoSR')
+                  restore_triposr_wheels(root / 'wheels')
+                  requirements = HERE / 'TRIPOSR_REQUIREMENTS.txt'
+              else:
+                  restore_moss_wheels(root / 'wheels')
+                  requirements = SKILLS / 'voiceforge' / 'moss_cpu' / 'requirements.txt'
+              if not venv.exists():
+                  subprocess.run([sys.executable, '-m', 'venv', str(venv)], check=True, timeout=300)
+              python = venv / 'bin' / 'python'
+              command = [str(python), '-m', 'pip', 'install', '--no-index', '--find-links', str(root / 'wheels')]
+              if kind == 'triposr':
+                  command.append('--no-deps')
+              command.extend(['-r', str(requirements)])
+              subprocess.run(command, check=True, timeout=1800)
+              imports = 'import torch,torchmcubes,transformers,trimesh' if kind == 'triposr' else 'import numpy,onnxruntime,sentencepiece'
+              subprocess.run([str(python), '-c', imports], check=True, timeout=120)
+              marker.write_text(json.dumps({'kind': kind, 'status': 'ready', 'python': str(python)}, indent=2) + '\n', encoding='utf-8')
+              return root
+          
+          def setup_triposr(directory):
+              return setup_runtime(directory, 'triposr')
+          
+          def setup_moss(directory):
+              return setup_runtime(directory, 'moss')
+          
+          def setup_blender(directory):
+              directory = Path(directory).resolve()
+              if directory.exists():
+                  raise FileExistsError('Dossier Blender déjà présent : ' + str(directory))
+              if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'AMD64'):
+                  raise RuntimeError('Blender portable automatique prévu pour Linux x86-64')
+              directory.parent.mkdir(parents=True, exist_ok=True)
+              with tempfile.TemporaryDirectory(prefix='abl-blender-', dir=directory.parent) as temp:
+                  archive = Path(temp) / 'blender.tar.xz'
+                  ensure_file(BLENDER['url'], archive, BLENDER['sha256'], BLENDER['size'])
+                  installer = SKILLS / 'cpu-studio' / 'cpu_studio.py'
+                  subprocess.run([sys.executable, str(installer), 'install-blender', str(directory),
+                                  '--archive', str(archive), '--sha256', BLENDER['sha256'], '--accept-install'],
+                                 check=True, timeout=1800)
+              return directory
+          
+          def main():
+              parser = argparse.ArgumentParser(description=__doc__)
+              parser.add_argument('model', choices=('triposr', 'dreamshaper', 'moss', 'triposr-source', 'triposr-wheels', 'moss-wheels', 'setup-triposr', 'setup-moss', 'rigby', 'supertonic', 'setup-blender'))
+              parser.add_argument('destination', type=Path)
+              args = parser.parse_args()
+              result = {'triposr': restore_triposr, 'dreamshaper': restore_dreamshaper, 'moss': restore_moss,
+                        'triposr-source': restore_triposr_source, 'triposr-wheels': restore_triposr_wheels,
+                        'moss-wheels': restore_moss_wheels, 'setup-triposr': setup_triposr, 'setup-moss': setup_moss,
+                        'rigby': restore_rigby, 'supertonic': restore_supertonic, 'setup-blender': setup_blender}[args.model](args.destination)
+              print('Modèle vérifié et disponible :', result)
+          
+          if __name__ == '__main__':
+              main()
+          ABL_VAULT
+          cat > skills/voiceforge/direct_supertonic.cjs <<'ABL_VOICE'
+          // ABL local adapter for the unmodified Sherpa-ONNX 2.0.3 Supertonic 3 WASM build.
+          'use strict';
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const root = path.resolve(process.env.ABL_VOICE_RUNTIME || __dirname);
+          const dir = path.join(root,'runtime');
+          function fail(msg){throw new Error(msg)}
+          function check(){const hashes=JSON.parse(fs.readFileSync(path.join(root,'SHA256.json'),'utf8'));for(const [name,expected] of Object.entries(hashes)){const actual=crypto.createHash('sha256').update(fs.readFileSync(path.join(dir,name))).digest('hex');if(actual!==expected)fail('Integrity error: '+name);}}
+          function writeWave(audio,output){const n=audio.samples.length;if(!n||audio.sampleRate!==44100||!audio.samples.every(Number.isFinite))fail('Invalid audio');const peak=audio.samples.reduce((p,x)=>Math.max(p,Math.abs(x)),0);if(peak<0.0001)fail('Silent output');const b=Buffer.alloc(44+2*n);b.write('RIFF');b.writeUInt32LE(36+2*n,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(audio.sampleRate,24);b.writeUInt32LE(audio.sampleRate*2,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);for(let i=0;i<n;i++)b.writeInt16LE(Math.round(Math.max(-1,Math.min(1,audio.samples[i]))*32767),44+i*2);fs.writeFileSync(output,b,{flag:'wx'});return {samples:n,sample_rate:audio.sampleRate,duration:n/audio.sampleRate,peak};}
+          try {
+           const args=process.argv.slice(2);
+           if(args[0]==='--verify'){check();console.log('SHA-256 OK');process.exit(0);}
+           if(args.length!==6||args[0]!=='--accept-license')fail('Usage: node speak.cjs --accept-license VOICE_ID SPEED STEPS OUTPUT.wav "Texte français" (VOICE_ID 0-9; SPEED 0.75-1.25)');
+           const [,id,speedArg,stepsArg,out,text]=args;const steps=Number(stepsArg);if(!Number.isInteger(steps)||steps<5||steps>20)fail("Steps 5-20");const sid=Number(id),speed=Number(speedArg),output=path.resolve(out);
+           if(!Number.isInteger(sid)||sid<0||sid>9||!Number.isFinite(speed)||speed<0.75||speed>1.25||!text.trim()||text.length>300||!output.toLowerCase().endsWith('.wav')||fs.existsSync(output))fail('Arguments invalid; text max 300 characters; output must be new .wav');
+           check();process.chdir(dir);
+           const {createOfflineTts}=require(path.join(dir,'sherpa-onnx-tts.js'));
+           const m=require(path.join(dir,'sherpa-onnx-wasm-main-tts.js'));
+           m.onRuntimeInitialized=()=>{let t;try{const start=Date.now();t=createOfflineTts(m);if(t.numSpeakers!==10)fail('Unexpected voice count');const ready=Date.now();const audio=t.generateWithConfig(text,{sid,speed,numSteps:steps,extra:{lang:'fr'}});const info=writeWave(audio,output);console.log(JSON.stringify({...info,voice_id:sid,steps,speed,language:'fr',initialization_ms:ready-start,generation_ms:Date.now()-ready,synthetic:true,output}));}catch(e){console.error(e);process.exitCode=1;}finally{if(t)t.free();}};
+          }catch(e){console.error(e.message);process.exitCode=1;}
+          ABL_VOICE
+          cat > skills/audiobook-forge/audiobook.py <<'ABL_BOOK'
+          #!/usr/bin/env python3
+          """Offline audiobook production: immutable text, named cast, resumable segments, chapter mastering."""
+          import argparse, hashlib, json, os, re, subprocess, sys, tempfile, wave, shutil
+          from pathlib import Path
+          HERE=Path(__file__).resolve().parent
+          RATE=48000
+          EMOTIONS={'neutral','joy','sadness','anger','fear','surprise','whisper','suspense','tenderness'}
+          def sha(p):
+              with open(p,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          def sig(x): return hashlib.sha256(json.dumps(x,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+          def load(p): return json.loads(Path(p).read_text(encoding='utf-8'))
+          def save(p,x):
+              p=Path(p); fd,tmp=tempfile.mkstemp(dir=p.parent,prefix='.tmp-')
+              try:
+                  with os.fdopen(fd,'w',encoding='utf-8') as f: json.dump(x,f,ensure_ascii=False,indent=2)
+                  os.replace(tmp,p)
+              finally: Path(tmp).unlink(missing_ok=True)
+          def run(args,env=None): subprocess.run([str(x) for x in args],check=True,env=env,timeout=1800)
+          def read_text(p): return Path(p).read_bytes().decode('utf-8')
+          def make_plan(source,voice='M1',max_chars=220):
+              # Slice exact characters, not LLM rewrites; retain all intervening whitespace.
+              if not 80<=max_chars<=250: raise ValueError('Segment limit 80–250')
+              text=read_text(source); segments=[]; chapter=0; pos=0
+              for m in re.finditer(r'[^\n]*(?:\n|$)',text):
+                  if m.start()==m.end(): continue
+                  line=m.group(); end=m.end()
+                  if re.match(r'^\s*(chapitre\s+\S|chapter\s+\S)',line,re.I) and segments: chapter+=1
+                  while pos<end:
+                      stop=min(end,pos+max_chars)
+                      if stop<end:
+                          cut=[k.end() for k in re.finditer(r'[.!?…;:]\s+|\s+',text[pos:stop])]
+                          if cut: stop=pos+cut[-1]
+                          else: raise ValueError('Unbroken text too long; correct source before planning')
+                      part=text[pos:stop]
+                      segments.append({'start':pos,'end':stop,'chapter':chapter,'speaker':'narrator','emotion':'neutral','pause_ms':450 if part.endswith('\n') else 120})
+                      pos=stop
+              if not text.strip(): raise ValueError('Empty manuscript')
+              return {'version':1,'source_sha256':sha(source),'cast':{'narrator':{'engine':'supertonic','voice':voice}},'segments':segments}
+          def validate(text,plan,source):
+              if plan['source_sha256']!=sha(source): raise ValueError('Manuscript changed')
+              cast=plan['cast']; pos=0; ch=0
+              for i,s in enumerate(plan['segments']):
+                  if s['start']!=pos or not pos<s['end']<=len(text) or s['end']-pos>280: raise ValueError(f'Text gap/overlap/oversize at {i}')
+                  if s['chapter'] not in (ch,ch+1) or i==0 and s['chapter']!=0: raise ValueError('Chapters must be contiguous')
+                  ch=s['chapter'];pos=s['end']
+                  if s['speaker'] not in cast or s['emotion'] not in EMOTIONS or type(s['pause_ms']) is not int or not 0<=s['pause_ms']<=3000: raise ValueError('Invalid direction')
+              if pos!=len(text): raise ValueError('Incomplete text coverage')
+              for v in cast.values():
+                  e=v['engine']
+                  if e not in ('supertonic','sopro','moss','qwen_clone','qwen_design'): raise ValueError('Unknown engine')
+                  if e=='supertonic' and not re.fullmatch('[MF][1-5]',v.get('voice','')): raise ValueError('Invalid VoiceForge voice')
+                  if e in ('sopro','moss','qwen_clone'):
+                      if v.get('authorized') is not True or not v.get('authorization_note','').strip(): raise ValueError('Explicit clone authorization required')
+                      for k in [v,*v.get('emotion_references',{}).values()]:
+                          if not Path(k['reference']).is_file(): raise ValueError('Local reference missing')
+                      if e=='qwen_clone' and not v.get('ref_text','').strip(): raise ValueError('Reference transcript required')
+                  if e=='qwen_design' and not v.get('description','').strip(): raise ValueError('Voice description required')
+              return cast
+          def pcm(path):
+              with wave.open(str(path),'rb') as f:
+                  if (f.getframerate(),f.getnchannels(),f.getsampwidth())!=(RATE,1,2): raise ValueError('Not 48k mono PCM16')
+                  n=f.getnframes(); data=f.readframes(n)
+                  if len(data)!=2*n: raise ValueError('Invalid WAV')
+                  return data,n
+          def normalize(src,dst):
+              run(['ffmpeg','-nostdin','-v','error','-n','-i',src,'-map','0:a:0','-ac','1','-ar',str(RATE),'-c:a','pcm_s16le',dst]); d,n=pcm(dst)
+              if n< RATE//10 or not any(d): raise ValueError('Empty/silent segment')
+          def synth(text,voice,emotion,cfg,raw):
+              e=voice['engine']; vf=HERE.parent/'voiceforge'; env=dict(os.environ,CUDA_VISIBLE_DEVICES='',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')
+              ref=voice.get('emotion_references',{}).get(emotion,voice)
+              if e=='supertonic':
+                  env['ABL_VOICE_RUNTIME']=str(Path(cfg['supertonic_runtime']).resolve()); sid=int(voice['voice'][1])-1+(5 if voice['voice'][0]=='M' else 0)
+                  run(['node',vf/'direct_supertonic.cjs','--accept-license',sid,1.0,12,raw,text],env); return 'native_voice; emotion recorded, not guaranteed'
+              py=Path(cfg[e+'_python']).absolute(); model=Path(cfg[e+'_models']).resolve(); env['PATH']=str(py.parent)+os.pathsep+env.get('PATH','')
+              if e in ('sopro','moss'):
+                  argv=[py,vf/(e+'_clone.py')]+(['synthesize','--models',model,'--no-auto-restore','--max-frames','750'] if e=='moss' else ['--model',model])
+                  run(argv+['--reference',Path(ref['reference']).resolve(),'--text',text,'--output',raw,'--authorized','--authorization-note',voice['authorization_note']],env)
+                  if e=='moss' and load(str(raw)+'.clone.json').get('possibly_truncated'): raise ValueError('MOSS output possibly truncated')
+                  return 'emotion-specific authorized reference' if ref is not voice else 'reference clone; emotion not guaranteed'
+              argv=[py,HERE/'qwen_local.py','--model',model,'--mode',e,'--text',text,'--output',raw]
+              if e=='qwen_clone': argv+=['--reference',Path(ref['reference']).resolve(),'--ref-text',ref.get('ref_text',voice['ref_text']),'--authorized']
+              else: argv+=['--description',voice['description'],'--emotion',emotion]
+              run(argv,env);return 'Qwen design instruction' if e=='qwen_design' else 'Qwen reference clone; emotion not guaranteed'
+          def write_wav(path,parts):
+              with wave.open(str(path),'wb') as w:
+                  w.setparams((1,2,RATE,0,'NONE','not compressed'))
+                  for p in parts: w.writeframesraw(p)
+          def render(source,plan,cfg,out,backend=synth):
+              text=read_text(source);cast=validate(text,plan,source);out=Path(out);out.mkdir(parents=True,exist_ok=True);cache=out/'segments';cache.mkdir(exist_ok=True)
+              config_id=sig(cfg); records=[]; chapters={}
+              for i,s in enumerate(plan['segments']):
+                  part=text[s['start']:s['end']]; v=cast[s['speaker']]
+                  if not part.strip():
+                      chapters.setdefault(s['chapter'],[]).append((None,s['pause_ms']));continue
+                  refs={str(Path(k['reference']).resolve()):sha(k['reference']) for k in [v,*v.get('emotion_references',{}).values()] if 'reference' in k}
+                  key=sig([part,v,s['emotion'],config_id,refs]); dest=cache/(key+'.wav'); receipt=cache/(key+'.json')
+                  if dest.exists() and receipt.exists() and load(receipt).get('sha256')==sha(dest): info=load(receipt);pcm(dest)
+                  else:
+                      dest.unlink(missing_ok=True);receipt.unlink(missing_ok=True)
+                      with tempfile.TemporaryDirectory(dir=cache) as tmp:
+                          raw=Path(tmp)/'raw.wav'; norm=Path(tmp)/'norm.wav';mode=backend(part.strip(),v,s['emotion'],cfg,raw);normalize(raw,norm);os.replace(norm,dest)
+                      info={'sha256':sha(dest),'direction':mode};save(receipt,info)
+                  records.append({'index':i,'start':s['start'],'end':s['end'],'speaker':s['speaker'],'emotion':s['emotion'],'cache_key':key,'seconds':pcm(dest)[1]/RATE,**info});chapters.setdefault(s['chapter'],[]).append((dest,s['pause_ms']))
+                  save(out/'progress.json',{'state':'IN_PROGRESS','segments':records})
+              outputs=[]; time_ms=0; meta=[';FFMETADATA1','title=Audiobook']
+              for c,parts in chapters.items():
+                  wav=out/f'chapter-{c+1:03}.wav';mp3=wav.with_suffix('.mp3');
+                  def stream():
+                      for p,pause in parts:
+                          if p: yield pcm(p)[0]
+                          yield b'\x00'*(2*round(RATE*pause/1000))
+                  temp=wav.with_suffix('.tmp.wav');write_wav(temp,stream());os.replace(temp,wav)
+                  with wave.open(str(wav),'rb') as w: duration_ms=round(w.getnframes()*1000/RATE)
+                  tmp=mp3.with_suffix('.tmp.mp3');run(['ffmpeg','-nostdin','-v','error','-y','-i',wav,'-c:a','libmp3lame','-b:a','192k',tmp]);os.replace(tmp,mp3)
+                  meta+=['[CHAPTER]','TIMEBASE=1/1000',f'START={time_ms}',f'END={time_ms+duration_ms}',f'title=Chapitre {c+1}'];time_ms+=duration_ms;outputs.append({'wav':wav.name,'mp3':mp3.name,'duration_ms':duration_ms,'sha256':sha(wav)})
+              # streaming concat demuxer avoids keeping an entire book in RAM.
+              concat=out/'chapters.ffconcat';concat.write_text('ffconcat version 1.0\n'+''.join("file '"+o['wav']+"'\n" for o in outputs));metadata=out/'chapters.ffmeta';metadata.write_text('\n'.join(meta)+'\n');tmp=out/'book.tmp.m4b'
+              run(['ffmpeg','-nostdin','-v','error','-y','-f','concat','-safe','1','-i',concat,'-f','ffmetadata','-i',metadata,'-map','0:a','-map_metadata','1','-map_chapters','1','-c:a','aac','-b:a','128k','-movflags','+faststart',tmp]);os.replace(tmp,out/'book.m4b')
+              report={'state':'REVIEW_REQUIRED','source_sha256':plan['source_sha256'],'text_coverage':'exact source spans; speech accuracy not verified','segments':records,'chapters':outputs,'duration_ms':time_ms,'book':'book.m4b','limitations':['Listening and transcription review required','Emotion and clone likeness not automatically verified','No loudness standard certification']};save(out/'report.json',report);save(out/'progress.json',report);return report
+          if __name__=='__main__':
+              p=argparse.ArgumentParser();sub=p.add_subparsers(dest='task',required=True);a=sub.add_parser('plan');a.add_argument('source',type=Path);a.add_argument('output',type=Path);a.add_argument('--voice',default='M1');b=sub.add_parser('render');b.add_argument('source',type=Path);b.add_argument('plan',type=Path);b.add_argument('config',type=Path);b.add_argument('output',type=Path);b.add_argument('--rights-confirmed',action='store_true',required=True);x=p.parse_args()
+              if x.task=='plan':
+                  if x.output.exists(): raise ValueError('Plan already exists')
+                  save(x.output,make_plan(x.source,x.voice))
+              else: print(json.dumps(render(x.source,load(x.plan),load(x.config),x.output),ensure_ascii=False))
+          ABL_BOOK
+          python cpu_vault.py supertonic voice-runtime
+      - name: Restore pinned open French weights and compile CPU engine
+        run: |
+          set -euo pipefail
+          export GIT_LFS_SKIP_SMUDGE=1
+          git clone --no-checkout https://github.com/software-mansion-labs/Phonemis.git phonemis
+          git -C phonemis checkout 5ec260e33127de044bda7147f52cea27a7e2e491
+          git -C phonemis submodule update --init --recursive
+          git -C phonemis lfs pull --include=data/fr/phonemizer_fr.bin --exclude=''
+          echo 'fa0018b750a3670328026107b44e02eafe3223b6878585ca0927786b7812d96a  phonemis/data/fr/phonemizer_fr.bin' | sha256sum -c -
+          test "$(stat -c%s phonemis/data/fr/phonemizer_fr.bin)" = 7094120
+          cmake -S phonemis -B phonemis/build -DBUILD_RUNNER=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build phonemis/build --target phonemis_runner -j2
+          cp phonemis/LICENSE result/Phonemis-LICENSE.txt
+          cp phonemis/THIRD_PARTY_NOTICES.md result/Phonemis-NOTICES.md
+          phonemis/build/phonemis_runner --lang fr --model phonemis/data/fr/phonemizer_fr.bin 'Le loup avançait lentement.'
+      - name: Real neural pronunciation and VoiceForge M1 A-B
+        run: |
+          set -euo pipefail
+          mkdir -p skills/pronunciation-forge
+          cat > skills/pronunciation-forge/pronunciation.py <<'ABL_PHON'
+          #!/usr/bin/env python3
+          """Conservative French neural pronunciation adviser; never replace the manuscript."""
+          import argparse, hashlib, json, re, subprocess, unicodedata
+          from pathlib import Path
+          REV='5ec260e33127de044bda7147f52cea27a7e2e491'
+          MODEL_SHA='fa0018b750a3670328026107b44e02eafe3223b6878585ca0927786b7812d96a'
+          MODEL_SIZE=7094120
+          RULES={'loup':'lou'}
+          ANSI=re.compile(r'\x1b\[[0-9;]*m')
+          WORD=re.compile(r'(?<![\w\-’\'])loup(?![\w\-’\'])',re.I)
+          def digest(p):
+              with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          def verify(cfg):
+              model=Path(cfg['model']).resolve(); runner=Path(cfg['runner']).resolve()
+              if model.stat().st_size!=MODEL_SIZE or digest(model)!=MODEL_SHA: raise ValueError('Phonemis French model integrity mismatch')
+              if not runner.is_file() or digest(runner)!=cfg['runner_sha256']:raise ValueError('Phonemis runner integrity mismatch')
+              if cfg.get('revision')!=REV:raise ValueError('Unsupported Phonemis revision')
+              return runner,model
+          def phonemes(text,runner,model):
+              # CLI interprets options before the last argument; never run through a shell.
+              if not text.strip():return ''
+              if text.strip().startswith('--'):raise ValueError('Unsupported option-like text')
+              p=subprocess.run([str(runner),'--lang','fr','--model',str(model),text],check=True,capture_output=True,text=True,timeout=60)
+              matches=re.findall(r'^Output:\s*(.*?)\s*$',ANSI.sub('',p.stdout),flags=re.M)
+              if len(matches)!=1 or not matches[0]:raise ValueError('Missing phoneme output')
+              return unicodedata.normalize('NFC',matches[0])
+          def advise(text,g2p,enabled=False):
+              original_ipa=g2p(text); result=text; changes=[]
+              for match in reversed(list(WORD.finditer(text))):
+                  source=match.group();target='LOU' if source.isupper() else ('Lou' if source.istitle() else 'lou')
+                  if source not in ('loup','Loup','LOUP'):continue
+                  proposed=result[:match.start()]+target+result[match.end():]
+                  # Both isolated forms must be /lu/ and the full context must remain identical.
+                  source_ipa=g2p(source); target_ipa=g2p(target); candidate_ipa=g2p(proposed)
+                  strip=lambda x:re.sub(r'[ˈˌ\s]','',x)
+                  ok=strip(source_ipa)==strip(target_ipa)=='lu' and candidate_ipa==original_ipa
+                  changes.append({'start':match.start(),'end':match.end(),'source':source,'candidate':target,'source_ipa':source_ipa,'candidate_ipa':target_ipa,'phonetic_guard_passed':ok,'applied':bool(ok and enabled)})
+                  if ok and enabled:result=proposed
+              return {'original_text':text,'tts_text':result,'original_ipa':original_ipa,'rules':list(reversed(changes)),'mode':'correct' if enabled else 'audit','acoustic_validation':'required'}
+          def prepare(text,cfg):
+              runner,model=verify(cfg)
+              if cfg.get('mode','audit') not in ('audit','correct'):raise ValueError('Unknown pronunciation mode')
+              return advise(text,lambda x:phonemes(x,runner,model),cfg.get('mode')=='correct')
+          if __name__=='__main__':
+              p=argparse.ArgumentParser();p.add_argument('text');p.add_argument('--config',type=Path,required=True);a=p.parse_args();print(json.dumps(prepare(a.text,json.loads(a.config.read_text())),ensure_ascii=False,indent=2))
+          ABL_PHON
+          cat > skills/pronunciation-forge/test_pronunciation.py <<'ABL_TEST'
+          import unittest
+          from pronunciation import advise
+          class PronunciationTests(unittest.TestCase):
+              def fake(self,x): return x.lower().replace('loup','lu').replace('lou','lu')
+              def test_correct(self): self.assertEqual(advise('Le loup voit le Loup.',self.fake,True)['tts_text'],'Le lou voit le Lou.')
+              def test_audit(self): self.assertEqual(advise('Le loup.',self.fake)['tts_text'],'Le loup.')
+              def test_guard(self): self.assertEqual(advise('Le loup.',lambda x:x,True)['tts_text'],'Le loup.')
+              def test_other_words(self): self.assertEqual(advise('Loups, loup-garou, beaucoup, fils, plus.',self.fake,True)['tts_text'],'Loups, loup-garou, beaucoup, fils, plus.')
+              def test_offsets(self): self.assertEqual(advise('Le loup.',self.fake,True)['rules'][0]['start'],3)
+          if __name__=='__main__':unittest.main()
+          ABL_TEST
+          python - <<'PY'
+          import sys,json,pathlib,hashlib
+          sys.path.insert(0,'skills/pronunciation-forge')
+          from pronunciation import prepare,verify,phonemes,REV
+          b=pathlib.Path('phonemis/build/phonemis_runner').resolve()
+          cfg={'runner':str(b),'runner_sha256':hashlib.sha256(b.read_bytes()).hexdigest(),'model':str(pathlib.Path('phonemis/data/fr/phonemizer_fr.bin').resolve()),'revision':REV,'mode':'correct'}
+          runner,model=verify(cfg)
+          cases=['Le loup avançait lentement.','Un loup survient à jeun.','Le Loup l’emporte, et puis le mange.','Les loups sont partis.','Les poules couvent au couvent.','Un fils, un fusil, beaucoup de temps.']
+          reports=[prepare(t,cfg) for t in cases]
+          pathlib.Path('result/phonetic-report.json').write_text(json.dumps(reports,ensure_ascii=False,indent=2))
+          print(json.dumps(reports,ensure_ascii=False))
+          pathlib.Path('original.txt').write_text(cases[0])
+          pathlib.Path('corrected.txt').write_text(reports[0]['tts_text'])
+          PY
+          export ABL_VOICE_RUNTIME="$PWD/voice-runtime"
+          node skills/voiceforge/direct_supertonic.cjs --accept-license 5 1.0 12 "$PWD/result/avant.wav" "$(cat original.txt)"
+          node skills/voiceforge/direct_supertonic.cjs --accept-license 5 1.0 12 "$PWD/result/apres.wav" "$(cat corrected.txt)"
+          cp original.txt corrected.txt result/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pronunciation-v44-test
+          path: result/
+          retention-days: 7
+          if-no-files-found: warn
