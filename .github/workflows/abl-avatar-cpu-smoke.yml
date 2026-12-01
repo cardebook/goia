@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg espeak-ng libegl1 libgl1 libglib2.0-0t64
+          sudo apt-get install -y -qq ffmpeg espeak-ng libegl1 libgl1 libgles2 libglx0 libglib2.0-0t64
           python -m pip install 'ampixa-talkinghead @ git+https://github.com/Ampixa/talkinghead.git@973b8d41c6bdc8f464608cd76da53d8da4c2dbbe'
           mkdir -p result
           python -m pip freeze > result/dependencies.txt
@@ -55,6 +55,18 @@ jobs:
           Path('result/weights_receipt.json').write_text(json.dumps(receipt,indent=2))
           print('Verified',len(files),'files',sum(f['size'] for f in files.values()),'bytes')
           PY
+      - name: Archive verified weights for local restoration
+        run: |
+          tar --exclude=.cache -czf ampixa-cpu-weights.tar.gz -C weights .
+          sha256sum ampixa-cpu-weights.tar.gz > ampixa-cpu-weights.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ampixa-verified-cpu-weights
+          path: |
+            ampixa-cpu-weights.tar.gz
+            ampixa-cpu-weights.sha256
+          retention-days: 7
+          if-no-files-found: error
       - name: Real French CPU neural smoke test with public example only
         env:
           HF_HUB_OFFLINE: '1'
