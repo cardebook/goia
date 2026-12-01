@@ -1,0 +1,153 @@
+name: ABL punctuation-aware segmentation unit tests
+on:
+  push:
+    branches: [abl-audio-studio-browser-smoke-20261201]
+    paths: ['.github/workflows/abl-segmentation-v15.yml']
+permissions:
+  contents: read
+jobs:
+  segmentation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test exact V1.5 implementation
+        run: |
+          set -euo pipefail
+          mkdir -p site
+          cat > site/core.js <<'CORE'
+          (function(root){
+          'use strict';
+          const voices=['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5'];
+          const emotions={neutral:'Neutre',joy:'Joie',sadness:'Tristesse',anger:'Colère',fear:'Peur',surprise:'Surprise',whisper:'Chuchotement',suspense:'Suspense',tenderness:'Tendresse'};
+          function correct(t){return t.replace(/(?<![\p{L}\p{M}'’\-])(?:loup|Loup|LOUP)(?![\p{L}\p{M}'’\-])/gu,w=>w.slice(0,-1))}
+          // Sentence-aware French segmentation. Offsets always refer to the unchanged manuscript.
+          // 220 is a preferred size, 280 is the hard voice/plan limit.
+          const TARGET=220,MAX=280;
+          const ABBR=/^(?:m|mme|mlle|mm|mmes|dr|dre|pr|prof|st|ste|av|bd|boul|cf|env|ex|p|pp|fig|vol|chap|art|n|no|etc|janv|févr|avr|juill|sept|oct|nov|déc)$/iu;
+          const CLOSE=/["'»”’)\]}]/u;
+          function sentenceEnds(text){
+           const ends=[];
+           const re=/[.!?…]+["'»”’)\]}]*(?=\s|$)/gu;
+           for(const m of text.matchAll(re)){
+            const mark=m[0],at=m.index,after=at+mark.length;
+            if(mark==='.'||mark.startsWith('.')&&!mark.startsWith('..')){
+             // Don't break titles, initials, abbreviations or dotted acronyms.
+             const word=text.slice(Math.max(0,at-28),at).match(/[\p{L}\p{M}]+$/u)?.[0]||'';
+             if(ABBR.test(word)||/^\p{Lu}$/u.test(word))continue;
+            }
+            // An incise following a quotation belongs to that same utterance.
+            if(/["»”’)\]}]$/u.test(mark)&&/^\s+(?:dit|demanda|répondit|murmura|s'écria|s’écria|souffla|ajouta|reprit|cria|chuchota|lança|soupira|expliqua|poursuivit|répliqua|suggéra|confia|conclut)\b/iu.test(text.slice(after,after+40)))continue;
+            // Do not separate a question/exclamation from its dialogue attribution.
+            if(/[!?…]/u.test(mark)&&/^\s+(?:dit|demanda|répondit|murmura|s'écria|s’écria|souffla|ajouta|reprit|cria|chuchota|lança|soupira|expliqua|poursuivit|répliqua|suggéra|confia|conclut)\b/u.test(text.slice(after,after+40)))continue;
+            ends.push(after);
+           }
+           return ends;
+          }
+          function split(text,voice='M1',apply=true){
+           if(!text.trim())throw Error('Le manuscrit est vide.');if(!voices.includes(voice))throw Error('Voix inconnue.');
+           let rows=[],ch=0,chapterHasText=false,blockStart=0,blockEnd=0,blockKind='paragraph';
+           const emit=(start,end,kind,terminal)=>{
+            const raw=text.slice(start,end),trim=raw.trim(),spoken=trim.replace(/\s+/gu,' ');
+            const pauses={chapter:750,paragraph:450,dialogue:380,sentence:280,clause:110,word:0,space:0};
+            rows.push({start,end,chapter:ch,voice,engine:'supertonic',emotion:'neutral',intensity:'normal',pause:pauses[kind]??280,spoken:apply?correct(spoken):spoken,boundary:kind,continuation:!terminal&&(kind==='clause'||kind==='word')});
+            if(trim)chapterHasText=true;
+           };
+           const flush=()=>{
+            if(blockEnd<=blockStart)return;
+            const block=text.slice(blockStart,blockEnd),ends=sentenceEnds(block);
+            let p=0,idx=0;
+            while(p<block.length){
+             // Whitespace alone is preserved as an offset, never sent to synthesis.
+             if(/^\s/u.test(block.slice(p,p+1))){
+              const run=block.slice(p,Math.min(block.length,p+MAX)).match(/^\s+/u)?.[0].length||0;
+              if(run===MAX||p+run===block.length){emit(blockStart+p,blockStart+p+run,'space',true);p+=run;continue}
+             }
+             const limit=Math.min(block.length,p+MAX),target=Math.min(block.length,p+TARGET);
+             while(idx<ends.length&&ends[idx]<=p)idx++;
+             const available=[];
+             for(let j=idx;j<ends.length&&ends[j]<=limit;j++)available.push(ends[j]);
+             let cut=0,kind='sentence',terminal=false;
+             // Prefer finishing a complete sentence; never choose a word cut just
+             // because the next full sentence exceeds the soft 220-character target.
+             if(block.length<=limit){
+              cut=block.length;kind=blockKind;terminal=true;
+             }else if(available.length){
+              cut=available.filter(x=>x<=target).at(-1)||available[0];
+              kind='sentence';
+             }else{
+              // One sentence itself exceeds the hard limit. Seek a syntactic pause,
+              // preferring ; : then comma, then an inter-word space. Never bisect a word.
+              const window=block.slice(p,limit);
+              const clauses=[...window.matchAll(/[;:,]["'»”’)\]}]*(?=\s|$)/gu)].filter(m=>{
+                const k=p+m.index+m[0].length;
+                return k-p>=40&&(k<block.length)&&/\s/u.test(block[k]);
+              });
+              const strong=clauses.filter(m=>/^[;:]/u.test(m[0]));
+              const c=strong.at(-1)||clauses.at(-1);
+              if(c){cut=p+c.index+c[0].length;kind='clause'}
+              else{
+                const gaps=[...window.matchAll(/\s+/gu)].filter(m=>m.index>0);
+                const gap=gaps.at(-1);
+                if(gap){cut=p+gap.index;kind='word'}
+                else if(limit<block.length&&/\s/u.test(block[limit])){cut=limit;kind='word'}
+                else throw Error('Un mot ou une chaîne dépasse '+MAX+' caractères : vérifiez ce passage.');
+              }
+             }
+             // Attach separator whitespace to the preceding passage if it fits;
+             // preserve every character including newlines, narrow no-break spaces.
+             while(cut<block.length&&cut-p<MAX&&/\s/u.test(block[cut]))cut++;
+             if(cut<=p||cut-p>MAX)throw Error('Découpage impossible.');
+             emit(blockStart+p,blockStart+cut,kind,terminal);p=cut;
+            }
+            blockStart=blockEnd;
+           };
+           // Ordinary wrapped lines are joined as a paragraph, but chapter headings,
+           // blank lines and new dialogue turns remain hard boundaries.
+           let cursor=0;
+           for(const line of text.match(/[^\n]*\n|[^\n]+$/g)||[]){
+            const heading=/^\s*(?:chapitre|chapter)\s+\S/iu.test(line);
+            const blank=!line.trim(),dialogue=/^\s*[—–]\s*\S/u.test(line);
+            if(heading||blank||dialogue||blockKind==='dialogue'||blockKind==='chapter')flush();
+            if(heading&&chapterHasText){ch++;chapterHasText=false}
+            if(blockEnd===blockStart)blockKind=heading?'chapter':dialogue?'dialogue':blank?'space':'paragraph';
+            cursor+=line.length;blockEnd=cursor;
+            if(heading||blank)flush();
+           }
+           flush();
+           if(cursor!==text.length||rows.map(r=>text.slice(r.start,r.end)).join('')!==text)throw Error('Découpage incomplet.');
+           return rows;
+          }
+          function validate(p){if(!p||typeof p.source!=='string'||typeof p.title!=='string'||!Array.isArray(p.rows)||!p.rows.length||p.source.length>2000000)throw Error('Projet invalide.');let pos=0,ch=0;for(let i=0;i<p.rows.length;i++){let r=p.rows[i];if(r.start!==pos||!Number.isInteger(r.end)||r.end<=pos||r.end>p.source.length||r.end-pos>280||!Number.isInteger(r.chapter)||r.chapter<ch||r.chapter>ch+1||(i===0&&r.chapter!==0)||!voices.includes(r.voice)||!Object.hasOwn(emotions,r.emotion)||!['supertonic','voxcpm_clone','voxcpm_design'].includes(r.engine)||!['subtle','normal','strong'].includes(r.intensity)||!Number.isInteger(r.pause)||r.pause<0||r.pause>3000||typeof r.spoken!=='string'||r.spoken.length>280||(p.source.slice(pos,r.end).trim()&&!r.spoken.trim()))throw Error('Passage invalide '+(i+1));pos=r.end;ch=r.chapter}if(pos!==p.source.length)throw Error('Texte incomplet.');return p}
+          function waveHeader(bytes,rate){if(!Number.isInteger(bytes)||bytes<0||bytes%2||bytes>0xffffffff-36)throw Error('Le WAV dépasse la limite RIFF : exporter par chapitre.');let b=new ArrayBuffer(44),v=new DataView(b);for(let [o,s] of [[0,'RIFF'],[8,'WAVE'],[12,'fmt '],[36,'data']])for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));v.setUint32(4,36+bytes,true);v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);v.setUint32(40,bytes,true);return b}
+          function key(r,mode,ref,desc){return JSON.stringify([r.spoken,r.voice,r.engine,r.emotion,r.intensity,mode,mode==='local'&&r.engine==='voxcpm_clone'?ref:'',mode==='local'&&r.engine==='voxcpm_design'?desc:'',mode==='local'?'local-v1':'sherpa-2.0.3-12steps'])}
+          const api={voices,emotions,correct,split,validate,waveHeader,key};if(typeof module!=='undefined')module.exports=api;else root.ABL=api;
+          })(typeof globalThis!=='undefined'?globalThis:this);
+          CORE
+          cat > test_core.cjs <<'TEST'
+          const assert=require('node:assert/strict'),A=require('./site/core.js');
+          const t='Chapitre 1\nLe loup avançait.\n\nChapitre 2\n'+('Voici une phrase qui doit être bien découpée. '.repeat(30));let rows=A.split(t);assert.equal(rows.map(r=>t.slice(r.start,r.end)).join(''),t);assert.equal(rows.at(-1).chapter,1);assert(rows.every(r=>r.end-r.start<=280));assert.equal(A.correct('Loup, loups, loup-garou, le loup.'),'Lou, loups, loup-garou, le lou.');A.validate({source:t,title:'Test',rows});const b=new DataView(A.waveHeader(88200,44100));assert.equal(b.getUint32(24,true),44100);assert.equal(b.getUint32(40,true),88200);assert.throws(()=>A.waveHeader(2**32,44100));assert.throws(()=>A.validate({source:t+'x',title:'Test',rows}));console.log('Audio Studio core: OK');
+          
+          function check(text){const rows=A.split(text,'M1',false);assert.equal(rows.map(r=>text.slice(r.start,r.end)).join(''),text);assert(rows.every(r=>r.end-r.start<=280));A.validate({source:text,title:'Segmentation',rows});return rows}
+          const short='M. Martin ouvre la porte. '+('Le silence enveloppait la ville, et la lumière tremblait derrière les rideaux. '.repeat(5));
+          let s=check(short);assert(s[0].spoken.startsWith('M. Martin'));assert(s.slice(0,-1).every(r=>r.boundary==='sentence'));
+          const one='La lumière '+('douce '.repeat(37))+'brillait enfin.';
+          assert(one.length>220&&one.length<=280);assert.equal(check(one).length,1);
+          const long='Lorsque '+('la nuit tombait sur la ville et '.repeat(7))+'les lampes s’allumaient, '+('les habitants rentraient chez eux et '.repeat(7))+'tout devenait calme.';
+          s=check(long);assert.equal(s[0].boundary,'clause');assert(s[0].spoken.endsWith(','));assert(s[0].continuation);assert.equal(s[0].pause,110);
+          s=check('Dans la ville '+('silencieuse '.repeat(65))+'la lune brillait.');
+          assert.equal(s[0].boundary,'word');assert.equal(s[0].pause,0);assert(s.slice(0,-1).every(r=>!/\p{L}$/u.test(r.spoken)||/\s/u.test(('Dans la ville '+('silencieuse '.repeat(65))+'la lune brillait.')[r.end-1]||'')));
+          s=check('Chapitre 1\nLe matin, le vent\nsoufflait sur les toits.\n\n— Bonjour ! demanda Marie.\n— Bonjour, répondit Paul.\nChapitre 2\nLe silence revint.');
+          assert.equal(s.at(-1).chapter,1);assert(s.some(r=>r.spoken==='Le matin, le vent soufflait sur les toits.'));assert.equal(s.filter(r=>r.boundary==='dialogue').length,2);
+          s=check('« Qui est là ? » demanda Marie. '+('Elle attendait la réponse, immobile. '.repeat(10)));
+          assert(s[0].spoken.includes('demanda Marie.'));
+          s=check('M. Dupont a payé 12,50 euros. '+('Une autre phrase se termine ici ! '.repeat(30)));
+          assert(s.every(r=>!r.spoken.endsWith('M.')&&!r.spoken.endsWith('12,')));
+          check('Texte.\n'+' '.repeat(620)+'\nSuite.');
+          check('Été\u202f! « Oui… »\r\n— Enfin !\r\n');
+          assert.throws(()=>check('a'.repeat(281)),/dépasse/);
+          console.log('Punctuation-aware segmentation: OK');
+          TEST
+          node test_core.cjs
