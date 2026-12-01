@@ -1,0 +1,62 @@
+name: ABL Audio Studio public browser smoke
+on:
+  push:
+    branches: [abl-audio-studio-browser-smoke-20261201]
+    paths: ['.github/workflows/abl-audio-studio-browser-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - name: Real browser CPU inference from public Audio Studio
+        run: |
+          set -euo pipefail
+          mkdir -p result
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          import pathlib,wave,json
+          result=pathlib.Path('result')
+          logs=[]
+          with sync_playwright() as p:
+              browser=p.chromium.launch(channel='chrome',headless=True,args=['--no-sandbox'])
+              page=browser.new_page(accept_downloads=True)
+              page.on('console',lambda msg: logs.append(msg.type+': '+msg.text))
+              page.on('pageerror',lambda err: logs.append('ERROR: '+str(err)))
+              try:
+                  page.goto('https://aubonlivre-audio-studio.onrender.com/',wait_until='domcontentloaded',timeout=90000)
+                  page.locator('#source').fill('Chapitre 1\nLe loup avance.\nChapitre 2\nBonjour !')
+                  page.locator('#rights').check()
+                  page.locator('#plan').click()
+                  page.wait_for_function("document.querySelector('#planStats').textContent.includes('4 passages')")
+                  page.locator('#generate').click()
+                  page.wait_for_function("document.querySelector('#progressPct').textContent === '100 %' || !document.querySelector('#error').hidden",timeout=600000)
+                  err=page.locator('#error')
+                  if err.is_visible(): raise RuntimeError(err.inner_text())
+                  page.wait_for_function("!document.querySelector('#exportAll').disabled",timeout=30000)
+                  with page.expect_download(timeout=60000) as event:page.locator('#exportAll').click()
+                  event.value.save_as(result/'book.wav')
+                  with wave.open(str(result/'book.wav')) as w:
+                      assert w.getframerate()==44100 and w.getnchannels()==1 and w.getsampwidth()==2
+                      assert w.getnframes()>44100
+                      data=w.readframes(w.getnframes());assert any(data)
+                      report={'state':'success','rate':w.getframerate(),'seconds':len(data)/2/w.getframerate(),'progress':page.locator('#progressPct').inner_text(),'engine':page.locator('#engineState').inner_text()}
+                  (result/'report.json').write_text(json.dumps(report,indent=2))
+                  page.screenshot(path=str(result/'studio.png'),full_page=True)
+                  print(report)
+              finally:
+                  (result/'browser.log').write_text('\n'.join(logs))
+                  if not (result/'studio.png').exists():page.screenshot(path=str(result/'studio.png'),full_page=True)
+                  browser.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audio-studio-browser-smoke
+          path: result/
+          retention-days: 7
