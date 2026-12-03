@@ -1,0 +1,56 @@
+name: ABL native French voice comparison CPU
+on:
+  push:
+    branches: [abl-native-voice-cpu-benchmark-20261203]
+    paths:
+      - '.github/workflows/abl-native-voice-bench.yml'
+      - 'voice-bench-20261203/**'
+permissions:
+  contents: read
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chatterbox, pocket, voxcpm2]
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          case "${{ matrix.engine }}" in
+            chatterbox)
+              python -m pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+              python -m pip install 'git+https://github.com/resemble-ai/chatterbox.git' soundfile
+              ;;
+            pocket)
+              python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+              python -m pip install 'git+https://github.com/kyutai-labs/pocket-tts.git' soundfile
+              ;;
+            voxcpm2)
+              python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+              python -m pip install 'git+https://github.com/OpenBMB/VoxCPM.git' soundfile
+              ;;
+          esac
+          python -m pip freeze
+      - name: Generate original WAV
+        run: |
+          python voice-bench-20261203/bench.py "${{ matrix.engine }}"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: native-fr-${{ matrix.engine }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: error
