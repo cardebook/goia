@@ -1,0 +1,54 @@
+name: ABL French Tiny Voca Melo Kokoro audition
+on:
+  push:
+    branches: [abl-native-fr-new-engines-20261203]
+    paths:
+      - '.github/workflows/abl-native-fr-new-engines.yml'
+      - 'voice-bench-20261203/new_fr_engines.py'
+permissions:
+  contents: read
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [tiny5, tiny2, kokoro, melo]
+    env:
+      OMP_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "4"
+      CUDA_VISIBLE_DEVICES: ""
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TINY_VOCA_LANGUAGE: fr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU runtime
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng libespeak-ng1 libsndfile1
+          python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install huggingface_hub soundfile numpy
+          case "${{ matrix.group }}" in
+            tiny5) python -m pip install 'git+https://github.com/yoch/tiny-voca.git@french-v1' ;;
+            tiny2) python -m pip install 'git+https://github.com/DanielSuncost/tiny-voca-fr.git' ;;
+            kokoro) python -m pip install kokoro ;;
+            melo)
+              python -m pip install 'git+https://github.com/myshell-ai/MeloTTS.git'
+              python -m unidic download
+              ;;
+          esac
+          python -m pip freeze
+      - name: Generate French voices
+        run: python voice-bench-20261203/new_fr_engines.py "${{ matrix.group }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: new-fr-${{ matrix.group }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: warn
