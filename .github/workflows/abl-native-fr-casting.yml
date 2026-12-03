@@ -1,0 +1,37 @@
+name: ABL native French Piper casting
+on:
+  push:
+    branches: [abl-native-fr-casting-20261203]
+    paths:
+      - '.github/workflows/abl-native-fr-casting.yml'
+      - 'voice-bench-20261203/native_fr.py'
+permissions:
+  contents: read
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [mls0, mls1, mls2, mls3, mls4, upmc, tom_medium, gilles_low, siwis_medium]
+    env:
+      OMP_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "4"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU runtime
+        run: python -m pip install piper-tts huggingface-hub numpy soundfile
+      - name: Generate French voices
+        run: python voice-bench-20261203/native_fr.py "${{ matrix.group }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-fr-${{ matrix.group }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: warn
