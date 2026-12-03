@@ -1,0 +1,41 @@
+name: ABL Pocket French expanded casting
+on:
+  push:
+    branches: [abl-pocket-fr-expanded-casting-20261203]
+    paths:
+      - '.github/workflows/abl-pocket-fr-expanded.yml'
+      - 'voice-bench-20261203/pocket_fr_casting.py'
+permissions:
+  contents: read
+jobs:
+  casting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [male1, male2, male3, female1, female2]
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install same Pocket CPU backend
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'git+https://github.com/kyutai-labs/pocket-tts.git' soundfile
+          python -m pip freeze
+      - name: Generate original WAVs
+        run: python voice-bench-20261203/pocket_fr_casting.py "${{ matrix.group }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pocket-fr-casting-${{ matrix.group }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: warn
