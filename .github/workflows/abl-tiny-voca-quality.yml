@@ -1,0 +1,60 @@
+name: ABL Tiny Voca French source quality and long narration
+on:
+  push:
+    branches: [abl-tiny-voca-source-quality-20261204]
+    paths:
+      - '.github/workflows/abl-tiny-voca-quality.yml'
+      - 'voice-bench-20261203/tiny_quality.py'
+      - 'voice-bench-20261203/patch_source_filter.py'
+      - 'voice-bench-20261203/chapitre_original.txt'
+permissions:
+  contents: read
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {family: tiny5, voice: M1}
+          - {family: tiny5, voice: NM}
+          - {family: tiny5, voice: F1}
+          - {family: tiny5, voice: GF2}
+          - {family: tiny5, voice: SW}
+          - {family: tiny2, voice: FR_M1}
+          - {family: tiny2, voice: FR_F1}
+    env:
+      OMP_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "4"
+      CUDA_VISIBLE_DEVICES: ""
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TINY_VOCA_LANGUAGE: fr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned CPU runtime
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng libespeak-ng1 libsndfile1
+          python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install huggingface_hub soundfile numpy
+          if [ "${{ matrix.family }}" = tiny5 ]; then
+            python -m pip install 'git+https://github.com/yoch/tiny-voca.git@9662a249d8ced6957d9f85665468f93df84fbea8'
+            python voice-bench-20261203/patch_source_filter.py
+          else
+            python -m pip install 'git+https://github.com/DanielSuncost/tiny-voca-fr.git@4cc26ab23d934e3d33796eb06bf11f23f4c9ab34'
+          fi
+          python -m pip freeze
+      - name: Generate A B C and long narration
+        run: python voice-bench-20261203/tiny_quality.py "${{ matrix.family }}" "${{ matrix.voice }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tiny-quality-${{ matrix.family }}-${{ matrix.voice }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: warn
