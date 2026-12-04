@@ -1,0 +1,59 @@
+name: ABL Audio Studio premium motion
+on:
+  push:
+    branches: [abl-audio-studio-motion-20261204]
+    paths: ['studio-motion/**','.github/workflows/abl-audio-studio-motion.yml']
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore pinned Blender via installed ABL CPU vault
+        run: |
+          python studio-motion/plugin/model-vault/cpu_vault.py setup-blender "$RUNNER_TEMP/abl-blender"
+          find "$RUNNER_TEMP/abl-blender" -name blender -type f -print
+      - name: Render actual original animated book with Cycles CPU
+        run: |
+          BLENDER=$(find "$RUNNER_TEMP/abl-blender" -name blender -type f | head -n 1)
+          test -x "$BLENDER"
+          "$BLENDER" --version
+          "$BLENDER" -b -t 4 --python-exit-code 1 --python studio-motion/scene.py -- "$RUNNER_TEMP/motion"
+          test "$(find "$RUNNER_TEMP/motion" -name 'frame-*.png' | wc -l)" -eq 96
+      - name: Encode and validate video
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          cd "$RUNNER_TEMP/motion"
+          ffmpeg -y -framerate 24 -i frame-%04d.png -c:v libvpx-vp9 -b:v 0 -crf 30 -pix_fmt yuv420p -an studio-motion.webm
+          ffmpeg -y -framerate 24 -i frame-%04d.png -c:v libx264 -crf 23 -pix_fmt yuv420p -movflags +faststart -an studio-motion.mp4
+          ffmpeg -y -i poster.png -quality 86 studio-motion.webp
+          ffprobe -v error -show_streams -show_format -of json studio-motion.webm > report.json
+          python - <<'PY'
+          import json, pathlib, hashlib
+          p=pathlib.Path('.')
+          r=json.loads((p/'report.json').read_text())
+          v=r['streams'][0]
+          assert v['width']==576 and v['height']==480
+          assert 3.9<=float(r['format']['duration'])<=4.1
+          manifest={n:{"sha256":hashlib.sha256((p/n).read_bytes()).hexdigest(),"bytes":(p/n).stat().st_size} for n in ('studio-motion.webm','studio-motion.mp4','studio-motion.webp')}
+          assert manifest['studio-motion.webm']['bytes']<4_000_000
+          (p/'manifest.json').write_text(json.dumps(manifest,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-motion-source-and-video
+          path: |
+            ${{ runner.temp }}/motion/studio-motion.blend
+            ${{ runner.temp }}/motion/studio-motion.webm
+            ${{ runner.temp }}/motion/studio-motion.mp4
+            ${{ runner.temp }}/motion/studio-motion.webp
+            ${{ runner.temp }}/motion/report.json
+            ${{ runner.temp }}/motion/manifest.json
+      - name: Publish only validated web assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/motion"
+          gh release create abl-audio-studio-motion-20261204 studio-motion.webm studio-motion.mp4 studio-motion.webp manifest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Au Bon Livre Studio - original 3D motion" --notes "Original procedural 3D book, rendered via Au Bon Livre Animation / Blender 4.5.1 Cycles CPU. Four-second muted loop, 576x480, no third-party media."
