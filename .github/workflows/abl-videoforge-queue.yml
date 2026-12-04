@@ -1,0 +1,57 @@
+name: VideoForge queued CPU job
+on:
+  push:
+    branches: [abl-videoforge-jobs-20261204]
+    paths: ['videoforge-cpu/request.json']
+permissions:
+  contents: read
+concurrency:
+  group: abl-videoforge-cpu
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore engine cache
+        id: engine
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/abl-sd
+          key: wan-engine-v1-${{ runner.os }}-${{ runner.arch }}-f036d778
+      - name: Compile CPU engine when cache is missing
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: python videoforge-cpu/cpu_studio.py install-sd "$RUNNER_TEMP/abl-sd" --revision f036d778c08c8dc7173adda072848cd89f22e47f --jobs 3 --accept-install
+      - name: Save compiled engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/abl-sd
+          key: wan-engine-v1-${{ runner.os }}-${{ runner.arch }}-f036d778
+      - name: Restore verified weight cache
+        id: weights
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/wan-test/weights
+          key: wan21-q4-companions-v1-${{ runner.os }}-${{ runner.arch }}
+      - name: Verify or download all three weights
+        run: python -u videoforge-cpu/test_wan.py --weights-only
+      - name: Save model cache before generation
+        if: steps.weights.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/wan-test/weights
+          key: wan21-q4-companions-v1-${{ runner.os }}-${{ runner.arch }}
+      - name: Run actual Wan generation
+        run: |
+          set -o pipefail
+          python -u videoforge-cpu/test_wan.py 2>&1 | tee videoforge-output/generation.log
+      - name: Preserve output and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wan-cpu-video-and-report
+          path: videoforge-output/
+          retention-days: 7
+          if-no-files-found: warn

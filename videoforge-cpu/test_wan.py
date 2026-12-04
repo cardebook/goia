@@ -3,6 +3,8 @@ import json, pathlib, os, re, subprocess, time, sys, shutil, urllib.request
 from cpu_studio import sha,verify,download,write_json
 ROOT=pathlib.Path(os.environ["RUNNER_TEMP"])/"wan-test"
 ROOT.mkdir(exist_ok=True)
+CACHE=ROOT/"weights"
+CACHE.mkdir(exist_ok=True)
 OUT=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/"videoforge-output"
 OUT.mkdir(exist_ok=True)
 ENGINE="f036d778c08c8dc7173adda072848cd89f22e47f"
@@ -15,6 +17,19 @@ def info(url):
  with urllib.request.urlopen(url,timeout=60) as r:return json.load(r)
 def weights():
  manifest=[]
+ cached=CACHE/"manifest.json"
+ if cached.is_file():
+  entries=json.loads(cached.read_text())
+  if [(x["repo"],x["file"]) for x in entries]!=MODELS: # list tuples below
+   raise RuntimeError("Cache manifest does not match model family")
+  for x in entries:
+   p=CACHE/x["file"]
+   verify(p,x["sha256"])
+   if p.stat().st_size!=x["size"]:raise RuntimeError("Invalid cached size")
+  write_json(OUT/"weights.json",entries)
+  print("VERIFIED WEIGHT CACHE HIT",flush=True)
+  return [CACHE/name for _,name in MODELS]
+
  for repo,name in MODELS:
   meta=info("https://huggingface.co/api/models/"+repo+"?blobs=true")
   rev=meta["sha"]
@@ -23,21 +38,30 @@ def weights():
   checksum=item["lfs"]["sha256"]
   size=item["lfs"]["size"]
   if not 0<size<5_000_000_000:raise ValueError("Unexpected checkpoint size")
-  p=ROOT/name
+  p=CACHE/name
   print("Download",repo,rev,name,size,checksum,flush=True)
+  if p.exists():p.unlink()
   download("https://huggingface.co/"+repo+"/resolve/"+rev+"/"+name,p)
   verify(p,checksum)
   if p.stat().st_size!=size:raise ValueError("Unexpected file size")
   manifest.append({"repo":repo,"revision":rev,"file":name,"sha256":checksum,"size":size})
   write_json(OUT/"weights.json",manifest)
- return [ROOT/name for _,name in MODELS]
+ write_json(cached,manifest)
+ return [CACHE/name for _,name in MODELS]
 def main():
  print("CPU resource snapshot",flush=True)
  subprocess.run(["free","-h"],check=True)
  subprocess.run(["df","-h",str(ROOT)],check=True)
  subprocess.run(["lscpu"],check=True)
- if shutil.disk_usage(ROOT).free<8_000_000_000:raise RuntimeError("Insufficient disk space")
+ if not (CACHE/"manifest.json").exists() and shutil.disk_usage(ROOT).free<8_000_000_000:raise RuntimeError("Insufficient disk space")
  models=weights()
+ if "--weights-only" in sys.argv:return
+ request=json.loads((pathlib.Path(os.environ["GITHUB_WORKSPACE"])/"videoforge-cpu/request.json").read_text())
+ prompt=request["prompt"]
+ if not isinstance(prompt,str) or not 1<=len(prompt)<=500 or any(ord(x)<32 for x in prompt):raise ValueError("Invalid public prompt")
+ if not re.fullmatch(r"[a-f0-9]{32}",request["id"]):raise ValueError("Invalid request ID")
+ seed=request["seed"]
+ if type(seed) is not int or not 0<=seed<=2147483647:raise ValueError("Invalid seed")
  b=pathlib.Path(os.environ["RUNNER_TEMP"])/"abl-sd"
  install=json.loads((b/"abl-install.json").read_text())
  assert install["commit"]==ENGINE
@@ -49,9 +73,9 @@ def main():
  for flag in ["vid_gen","--diffusion-model","--t5xxl","--vae","--video-frames","--flow-shift","--fps"]:
   if flag not in helptext:raise RuntimeError("Expected CLI argument missing: "+flag)
  clip=OUT/"wan-preview.mp4"
- cmd=[exe,"-M","vid_gen","--diffusion-model",models[0],"--t5xxl",models[1],"--vae",models[2],"-p",PROMPT,"-n","blurry, distorted, watermark, text, frozen movement, extra limbs, flicker, low quality","-W","320","-H","192","--video-frames","33","--fps","16","--steps","12","--cfg-scale","6.0","--flow-shift","3.0","--sampling-method","euler","--seed","42","-t",str(min(4,os.cpu_count() or 2)),"-o",clip,"-v"]
+ cmd=[exe,"-M","vid_gen","--diffusion-model",models[0],"--t5xxl",models[1],"--vae",models[2],"-p",prompt,"-n","blurry, distorted, watermark, text, frozen movement, extra limbs, flicker, low quality","-W","320","-H","192","--video-frames","33","--fps","16","--steps","12","--cfg-scale","6.0","--flow-shift","3.0","--sampling-method","euler","--seed",str(seed),"-t",str(min(4,os.cpu_count() or 2)),"-o",clip,"-v"]
  cmd=list(map(str,cmd))
- write_json(OUT/"request.json",{"engine":ENGINE,"prompt":PROMPT,"command":cmd,"requested_frames":33,"requested_fps":16,"resolution":[320,192],"steps":12,"seed":42,"device":"CPU","note":"Low-resolution experimental sample, no upscaling or frame interpolation."})
+ write_json(OUT/"request.json",{"engine":ENGINE,"prompt":prompt,"job_id":request["id"],"command":cmd,"requested_frames":33,"requested_fps":16,"resolution":[320,192],"steps":12,"seed":seed,"device":"CPU","note":"Low-resolution experimental sample, no upscaling or frame interpolation."})
  env={**os.environ,"CUDA_VISIBLE_DEVICES":"","HIP_VISIBLE_DEVICES":"","SD_FFMPEG_PATH":shutil.which("ffmpeg") or "ffmpeg"}
  start=time.monotonic()
  print("REAL WAN GENERATION START",flush=True)
