@@ -11,9 +11,14 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
+      - name: Verify prerequisites
+        run: |
+          python -m py_compile videoforge-cpu/test_wan.py
+          command -v ffmpeg
+          command -v ffprobe
       - name: Restore engine cache
         id: engine
         uses: actions/cache/restore@v4
@@ -34,7 +39,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/wan-test/weights
-          key: wan21-q4-companions-v1-${{ runner.os }}-${{ runner.arch }}
+          key: wan21-q8-companions-v2-${{ runner.os }}-${{ runner.arch }}
       - name: Verify or download all three weights
         run: python -u videoforge-cpu/test_wan.py --weights-only
       - name: Save model cache before generation
@@ -42,7 +47,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/wan-test/weights
-          key: wan21-q4-companions-v1-${{ runner.os }}-${{ runner.arch }}
+          key: wan21-q8-companions-v2-${{ runner.os }}-${{ runner.arch }}
       - name: Run actual Wan generation
         run: |
           set -o pipefail
