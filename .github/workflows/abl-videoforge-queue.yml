@@ -17,8 +17,9 @@ jobs:
       - name: Verify prerequisites
         run: |
           python -m py_compile videoforge-cpu/test_wan.py
-          command -v ffmpeg
-          command -v ffprobe
+          command -v ffmpeg && command -v ffprobe || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
       - name: Restore engine cache
         id: engine
         uses: actions/cache/restore@v4
