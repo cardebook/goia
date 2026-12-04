@@ -1,0 +1,36 @@
+name: VideoForge Wan 2.1 CPU experiment
+on:
+  push:
+    branches: [abl-videoforge-wan-cpu-20261204]
+    paths: ['videoforge-cpu/**','.github/workflows/abl-videoforge-wan-cpu.yml']
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm CPU and install prerequisites
+        run: |
+          free -h
+          df -h
+          command -v cmake
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          mkdir -p videoforge-output
+      - name: Restore and compile CPU engine through ABL plugin
+        run: |
+          python videoforge-cpu/cpu_studio.py doctor
+          python videoforge-cpu/cpu_studio.py install-sd "$RUNNER_TEMP/abl-sd" --revision f036d778c08c8dc7173adda072848cd89f22e47f --jobs 3 --accept-install
+      - name: Download verified models and generate real clip
+        run: |
+          set -o pipefail
+          python -u videoforge-cpu/test_wan.py 2>&1 | tee videoforge-output/generation.log
+      - name: Preserve generated video and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wan-cpu-video-and-report
+          path: videoforge-output/
+          retention-days: 7
+          if-no-files-found: warn
