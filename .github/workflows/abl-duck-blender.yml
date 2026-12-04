@@ -1,0 +1,49 @@
+name: ABL duck walk Blender CPU comparison
+on:
+  push:
+    branches: [abl-duck-blender-cpu-20261204]
+    paths: ['duck-blender/**','.github/workflows/abl-duck-blender.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore exact Blender through Au Bon Livre Model Vault
+        run: |
+          python studio-motion/plugin/model-vault/cpu_vault.py setup-blender "$RUNNER_TEMP/abl-blender"
+      - name: Render animated duck with Cycles CPU
+        run: |
+          BLENDER=$(find "$RUNNER_TEMP/abl-blender" -name blender -type f | head -n 1)
+          test -x "$BLENDER"
+          "$BLENDER" --version
+          "$BLENDER" -b -t 4 --python-exit-code 1 --python duck-blender/scene.py -- "$RUNNER_TEMP/duck"
+          test "$(find "$RUNNER_TEMP/duck" -name 'frame-*.png' | wc -l)" -eq 72
+      - name: Encode and validate MP4
+        run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          cd "$RUNNER_TEMP/duck"
+          ffmpeg -y -framerate 24 -start_number 1 -i frame-%04d.png -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart -an duck-walk.mp4
+          ffprobe -v error -count_frames -select_streams v:0 -show_streams -show_format -of json duck-walk.mp4 > report.json
+          python - <<'PY'
+          import json, pathlib
+          p=pathlib.Path('.')
+          v=json.loads((p/'report.json').read_text())['streams'][0]
+          assert v['width']==640 and v['height']==360 and int(v['nb_read_frames'])==72
+          assert 2.9<=float(v['duration'])<=3.1
+          print((p/'render-time.json').read_text())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: abl-duck-blender-source-and-video
+          path: |
+            ${{ runner.temp }}/duck/duck-walk.blend
+            ${{ runner.temp }}/duck/duck-walk.mp4
+            ${{ runner.temp }}/duck/poster.png
+            ${{ runner.temp }}/duck/report.json
+            ${{ runner.temp }}/duck/render-time.json
+          if-no-files-found: warn
+          retention-days: 7
