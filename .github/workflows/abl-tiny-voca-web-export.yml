@@ -1,0 +1,59 @@
+name: Tiny Voca local browser models
+on:
+  push:
+    branches: [abl-tiny-voca-web-export-20261204]
+    paths:
+      - '.github/workflows/abl-tiny-voca-web-export.yml'
+      - 'voice-bench-20261203/export_web.py'
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [tiny5,tiny2]
+    env:
+      OMP_NUM_THREADS: "4"
+      TINY_VOCA_LANGUAGE: fr
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng libespeak-ng1
+          python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install onnx onnxruntime numpy huggingface_hub
+          if [ "${{ matrix.family }}" = tiny5 ]; then
+            python -m pip install 'git+https://github.com/yoch/tiny-voca.git@9662a249d8ced6957d9f85665468f93df84fbea8'
+          else
+            python -m pip install 'git+https://github.com/DanielSuncost/tiny-voca-fr.git@4cc26ab23d934e3d33796eb06bf11f23f4c9ab34'
+          fi
+      - run: python voice-bench-20261203/export_web.py "${{ matrix.family }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-${{ matrix.family }}
+          path: output/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: export
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: web-*
+          merge-multiple: true
+          path: output
+      - name: Publish only smoke-tested model files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create abl-tiny-voca-web-20261204 output/* --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Tiny-Voca French — browser models" --notes "Apache-2.0 model derivatives; source-filter mixed excitation 65%; upstream DanielSuncost/tiny-voca-fr and yoch/tiny-voca french-v1. SIWIS voice attribution: Honnet, Lazaridis, Garner, Yamagishi (doi:10.7488/ds/1705). Native ONNX smoke tests passed; browser validation remains separate." --prerelease
