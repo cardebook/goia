@@ -29,7 +29,7 @@ jobs:
               location = response.headers.get("Location")
               response.close()
               return location
-          raw = "https://raw.githubusercontent.com/cardebook/goia/main/README.md"
+          raw = "https://raw.githubusercontent.com/cardebook/goia/main/studio/restore_model.py"
           asset = "https://github.com/cardebook/goia/releases/download/abl-tiny-voca-web-20261204/tiny5.json"
           probe("raw", raw)
           target = probe("release", asset)
