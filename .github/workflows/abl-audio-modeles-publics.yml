@@ -1,0 +1,53 @@
+name: Préparer les modèles audio vérifiés
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-audio-modeles-publics.yml'
+permissions:
+  contents: write
+jobs:
+  publish-models:
+    if: github.ref_name == 'abl-audio-modeles-publics-mxardb2u'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Copier uniquement les deux modèles déjà publics
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, urllib.request
+          root = pathlib.Path("audio-browser/models")
+          root.mkdir(parents=True, exist_ok=True)
+          release = "https://github.com/cardebook/goia/releases/download/abl-tiny-voca-web-20261204/"
+          expected = {
+              "tiny2.onnx": (21373942, "d551858327d8d56704f7e5126e33ae4d71b2c931e98d612b7073ab1836157a04"),
+              "tiny5.onnx": (22410419, "041c6ab997deeec0437f7769b8da78553efaa378408682de249d680f083fec80")
+          }
+          for filename, (size, checksum) in expected.items():
+              path = root / filename
+              digest = hashlib.sha256()
+              count = 0
+              request = urllib.request.Request(release + filename, headers={"User-Agent": "ABL-Audio-model-distribution"})
+              with urllib.request.urlopen(request, timeout=120) as source, path.open("wb") as target:
+                  while chunk := source.read(1024 * 1024):
+                      target.write(chunk)
+                      digest.update(chunk)
+                      count += len(chunk)
+              if count != size or digest.hexdigest() != checksum:
+                  raise SystemExit("Vérification d’intégrité échouée : " + filename)
+              print(filename, "vérifié :", count, "octets", flush=True)
+          PY
+      - name: Enregistrer les fichiers sur la branche de distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add audio-browser/models/tiny2.onnx audio-browser/models/tiny5.onnx
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Distribuer les modèles audio publics vérifiés"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          echo "Commit de distribution : $(git rev-parse HEAD)"
