@@ -41,7 +41,7 @@ async function renderTemplate(rig,det){
   const raycaster=new T.Raycaster(),anchors=[];mesh.updateMatrixWorld(true);cam.updateMatrixWorld(true);
   for(let i=0;i<468;i++){const p=face.points[i];raycaster.setFromCamera(new T.Vector2(p.x*2-1,1-p.y*2),cam);const hits=raycaster.intersectObject(mesh,false);anchors.push(hits.length?hits[0].point.clone():null)}
   const span=face.frame.span/W*half*2;
-  const report={source,face,anchors,span,half,center,side,projected:Array.from({length:source.geometry.attributes.position.count},(_,i)=>proj(V().fromBufferAttribute(source.geometry.attributes.position,i))),box};
+  const report={source,originalGeometry:source.geometry,originalMaterial:source.material,face,anchors,span,half,center,side,projected:Array.from({length:source.geometry.attributes.position.count},(_,i)=>proj(V().fromBufferAttribute(source.geometry.attributes.position,i))),box};
   return report;
  }finally{mat.dispose();hairMat?.dispose();renderer.dispose();renderer.forceContextLoss();canvas.width=1;canvas.height=1}
 }
@@ -63,7 +63,7 @@ function textureWeight(p,points){
  return smooth(-.010,.018,d)*mix(.12,1,eyes)*mix(.10,1,mouth);
 }
 export class FittedIdentity{
- constructor(rig,template,reference){this.rig=rig;this.template=template;this.reference=reference;this.profiles=[];this.source=template.source;this.originalGeometry=this.source.geometry;this.originalMaterial=this.source.material;this.active=false;this.geometry=null;this.material=null;this.texture=null;this.report=null;this.rebuild()}
+ constructor(rig,template,reference){this.rig=rig;this.template=template;this.reference=reference;this.profiles=[];this.source=template.source;this.originalGeometry=template.originalGeometry;this.originalMaterial=template.originalMaterial;this.active=false;this.geometry=null;this.material=null;this.texture=null;this.report=null;this.rebuild()}
  addProfile(ref){const yaw=ref.yaw-this.reference.yaw;if(Math.abs(yaw)<.16||Math.abs(yaw)>.86)throw Error("Tournez la tête d’environ 20 à 40 degrés, puis reprenez une référence.");const side=Math.sign(yaw);if(this.profiles.some(p=>Math.sign(p.yaw-this.reference.yaw)===side))throw Error("Cet angle existe déjà. Tournez la tête de l’autre côté.");this.profiles.push(ref);try{this.rebuild()}catch(e){this.profiles.pop();throw e}return this.report}
  rebuild(){
   const t=this.template,r=this.reference,g=this.originalGeometry.clone(),pos=g.attributes.position,uv=new Float32Array(pos.count*2),weight=new Float32Array(pos.count);

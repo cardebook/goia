@@ -1,5 +1,5 @@
 import {AvatarRig} from "./real-rig.mjs?v=7";
-import {makeFittedIdentity,addFittedAngle} from "./identity.mjs?v=7";
+import {makeFittedIdentity,addFittedAngle} from "./identity.mjs?v=7.1";
 import {StablePoints,StableScores} from "./stability.mjs";
 import {associateHands,packFrame,visible,clamp} from "./math.mjs";
 import {scores,normalize,headPose,relativePose} from "../core.mjs";
