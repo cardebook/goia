@@ -8,9 +8,9 @@ const worldQ=b=>b.getWorldQuaternion(Q());
 const worldP=b=>b.getWorldPosition(V());
 export class AvatarRig{
  constructor(canvas){
-  this.canvas=canvas;this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false});this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));this.renderer.outputColorSpace=T.SRGBColorSpace;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
+  this.canvas=canvas;this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false});this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));this.renderer.outputColorSpace=T.SRGBColorSpace;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.20;
   this.scene=new T.Scene();this.scene.background=new T.Color(0x282b3c);this.camera=new T.PerspectiveCamera(36,1,.01,40);this.angle=0;this.elevation=.02;this.zoom=1;this.view='bust';this.full=false;this.target=V();this.fitCenter=null;this.fitDistance=0;this.bodyNeutral=null;this.bodyOffset=V();this.bodyDelta=Q();this.autoFrame=false;this.fixedFrames={};this.stability=0.65;
-  this.scene.add(new T.HemisphereLight(0xfff0df,0x646e8c,2));const key=new T.DirectionalLight(0xffeddb,2.7);key.position.set(-3,4,5);this.scene.add(key);const fill=new T.DirectionalLight(0xc9d9ff,1.4);fill.position.set(3,3,-4);this.scene.add(fill);
+  this.scene.add(new T.HemisphereLight(0xfff0df,0x646e8c,2.8));const key=new T.DirectionalLight(0xffeddb,2.7);key.position.set(-3,4,5);this.scene.add(key);const fill=new T.DirectionalLight(0xc9d9ff,1.4);fill.position.set(3,3,-4);this.scene.add(fill);const front=new T.DirectionalLight(0xffffff,1.2);front.position.set(0,3,7);this.scene.add(front);
   const floor=new T.Mesh(new T.CircleGeometry(4,64),new T.MeshStandardMaterial({color:0x34394d,roughness:.88}));floor.rotation.x=-Math.PI/2;floor.position.y=-.018;this.scene.add(floor);
   this.root=new T.Group();this.scene.add(this.root);this.bones=new Map();this.rest=new Map();this.morphs=[];this.expr={};this.neutralMatrix=null;this.neutralHead=null;this.headQ=Q();this.pose=null;this.hands={};this.arms={};this.legs={};this.debug=false;this.ready=false;this.poseVisible=false;
   this.controls();this.resize();this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(canvas.parentElement);
@@ -82,7 +82,7 @@ export class AvatarRig{
  orient(name,delta,alpha){const b=this.bones.get(name),r=this.rest.get(name);if(!b||!r)return;const par=worldQ(b.parent),local=par.clone().invert().multiply(delta).multiply(par).multiply(r.q);this.stableQ(b.quaternion,local,alpha,.018,.20);b.updateWorldMatrix(false,true)}
  update(dt,alpha){
   if(!this.ready)return;
-  const e=this.expr;for(const mesh of this.morphs)for(const [name,i] of Object.entries(mesh.morphTargetDictionary)){let v=clamp(e[name]||0);if(name==="mouthClose")v=Math.min(v,clamp(e.jawOpen||0));mesh.morphTargetInfluences[i]=v}
+  const e=this.expr;for(const mesh of this.morphs)for(const [name,i] of Object.entries(mesh.morphTargetDictionary)){const gain=this.expressionGain??1.15;let v=clamp((e[name]||0)*(name.startsWith("eyeBlink")?Math.min(gain,1.20):gain));if(name==="mouthClose")v=Math.min(v,clamp((e.jawOpen||0)*gain));mesh.morphTargetInfluences[i]=v}
   const data=this.pose;
   let p=data?.p,src=data?.w?.length===33?data.w:p;
   const pt=i=>V(src[i].x,-src[i].y,-src[i].z),dir=(a,b)=>pt(b).sub(pt(a)).normalize();
@@ -138,8 +138,10 @@ export class AvatarRig{
   box.expandByScalar(.10);const center=box.getCenter(V()),half=box.getSize(V()).multiplyScalar(.5);return {center,half}
  }
  render(){
-  if(this.personalActive&&this.personal){this.personal.render(this.renderer,this.camera.aspect,this.view,this.angle,this.elevation,this.zoom);return;}
-  const {center,half}=(!this.autoFrame&&this.fixedFrames[this.view])||this.framing();
+  
+  let {center,half}=(!this.autoFrame&&this.fixedFrames[this.view])||this.framing();
+  if(this.identityActive&&this.view==="bust"&&this.ready){const h=this.headRest.clone(),s=this.shoulderRest.clone(),d=Math.max(.12,h.distanceTo(s)),w=worldP(this.bones.get("LeftArm")).distanceTo(worldP(this.bones.get("RightArm")));center=h.clone().lerp(s,.66);center.y-=d*.21;half=V(Math.max(w*.65,d*1.25),d*1.55,d*.6);}
+
   // Fit a conservative projected bounding box; adjust to actual viewport aspect and orbit.
   const radial=Math.hypot(half.x,half.z),vertical=half.y*Math.cos(this.elevation)+radial*Math.abs(Math.sin(this.elevation)),depth=radial*Math.cos(this.elevation)+half.y*Math.abs(Math.sin(this.elevation));
   const tan=Math.tan(T.MathUtils.degToRad(this.camera.fov/2)),aspect=Math.max(.25,this.camera.aspect),distance=(Math.max(vertical/tan,radial/(tan*aspect))*1.13+depth)*this.zoom;
