@@ -9,7 +9,7 @@ const worldP=b=>b.getWorldPosition(V());
 export class AvatarRig{
  constructor(canvas){
   this.canvas=canvas;this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false});this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));this.renderer.outputColorSpace=T.SRGBColorSpace;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
-  this.scene=new T.Scene();this.scene.background=new T.Color(0x282b3c);this.camera=new T.PerspectiveCamera(36,1,.01,40);this.angle=0;this.elevation=.02;this.zoom=1;this.view='bust';this.full=false;this.target=V();this.fitCenter=null;this.fitDistance=0;this.bodyNeutral=null;this.bodyOffset=V();this.bodyDelta=Q();
+  this.scene=new T.Scene();this.scene.background=new T.Color(0x282b3c);this.camera=new T.PerspectiveCamera(36,1,.01,40);this.angle=0;this.elevation=.02;this.zoom=1;this.view='bust';this.full=false;this.target=V();this.fitCenter=null;this.fitDistance=0;this.bodyNeutral=null;this.bodyOffset=V();this.bodyDelta=Q();this.autoFrame=false;this.fixedFrames={};this.stability=0.65;
   this.scene.add(new T.HemisphereLight(0xfff0df,0x646e8c,2));const key=new T.DirectionalLight(0xffeddb,2.7);key.position.set(-3,4,5);this.scene.add(key);const fill=new T.DirectionalLight(0xc9d9ff,1.4);fill.position.set(3,3,-4);this.scene.add(fill);
   const floor=new T.Mesh(new T.CircleGeometry(4,64),new T.MeshStandardMaterial({color:0x34394d,roughness:.88}));floor.rotation.x=-Math.PI/2;floor.position.y=-.018;this.scene.add(floor);
   this.root=new T.Group();this.scene.add(this.root);this.bones=new Map();this.rest=new Map();this.morphs=[];this.expr={};this.neutralMatrix=null;this.neutralHead=null;this.headQ=Q();this.pose=null;this.hands={};this.arms={};this.legs={};this.debug=false;this.ready=false;this.poseVisible=false;
@@ -31,7 +31,7 @@ export class AvatarRig{
   }
   this.root.updateMatrixWorld(true);this.modelBounds=new T.Box3().setFromObject(this.model);this.headRest=worldP(this.head);this.hipRest=worldP(this.bones.get("Hips"));this.shoulderRest=worldP(this.bones.get("LeftArm")).add(worldP(this.bones.get("RightArm"))).multiplyScalar(.5);this.rootRest=this.root.position.clone();this.rootRestQ=this.root.quaternion.clone();this.palmRest={};for(const [side,prefix] of sides){const b=this.bones.get(prefix+"Hand"),m=this.bones.get(prefix+"HandMiddle1"),i=this.bones.get(prefix+"HandIndex1"),k=this.bones.get(prefix+"HandPinky1");const o=worldP(b),inv=worldQ(b).invert(),local=n=>worldP(n).sub(o).applyQuaternion(inv);this.palmRest[prefix]=this.basis(local(m),local(i).sub(local(k)));}
   this.skeleton=new T.SkeletonHelper(this.model);this.skeleton.visible=false;this.scene.add(this.skeleton);
-  this.ready=true;this.render();
+  this.ready=true;const originalView=this.view;for(const view of ["face","bust","full"]){this.view=view;const f=this.framing();if(view==="bust"){f.half.x=Math.max(f.half.x,.69);f.half.y+=.10;}else if(view==="full"){f.half.x=Math.max(f.half.x,.90);f.half.y+=.08;}else{f.half.x+=.035;f.half.y+=.045;}this.fixedFrames[view]=f;}this.view=originalView;this.render();
   const names=new Set(this.morphs.flatMap(o=>Object.keys(o.morphTargetDictionary)));
   this.report={bones:this.bones.size,morphNames:[...names],meshes:this.morphs.length};return this.report
  }
@@ -60,10 +60,11 @@ export class AvatarRig{
    const e=new T.Euler().setFromRotationMatrix(rot,"YXZ");
    if(Number.isFinite(e.x)&&Math.abs(e.x)<1.3&&Math.abs(e.y)<1.55&&Math.abs(e.z)<1.4)desired.setFromEuler(new T.Euler(clamp(e.x,-.75,.75),clamp(-e.y,-1.15,1.15),clamp(-e.z,-.75,.75),"YXZ"));
   }
-  this.headQ.slerp(desired,Math.max(alpha,.45));
+  this.stableQ(this.headQ,desired,alpha,.020,.20);
  }
  poseInput(p,w,alpha){this.poseVisible=!!(p&&visible(p,11)&&visible(p,12));this.pose=this.poseVisible?{p,w}:null;}
  handsInput(h){this.hands=h||{};}
+ stableQ(current,desired,alpha,dead=.028,fast=.27){const angle=current.angleTo(desired);if(angle<=dead)return;const gain=clamp((angle-dead)/(fast-dead),0,1);const a=Math.min(1,Math.max(0,alpha)*(.28+.72*gain));current.slerp(desired,a*(1-dead/angle));}
  resetBone(name,alpha){const b=this.bones.get(name),r=this.rest.get(name);if(b&&r)b.quaternion.slerp(r.q,alpha)}
  aim(name,childName,direction,alpha){
   const bone=this.bones.get(name),child=this.bones.get(childName),r=this.rest.get(name);if(!bone||!child||!r||!direction||direction.lengthSq()<.001)return;
@@ -71,14 +72,14 @@ export class AvatarRig{
   bone.parent.updateWorldMatrix(true,false);const parent=worldQ(bone.parent),target=direction.clone().normalize().applyQuaternion(parent.clone().invert());
   const localAxis=child.position.clone().normalize().applyQuaternion(r.q);
   if(localAxis.lengthSq()<.001)return;const desired=Q().setFromUnitVectors(localAxis,target).multiply(r.q);
-  bone.quaternion.slerp(desired,alpha);bone.updateWorldMatrix(false,true);
+  this.stableQ(bone.quaternion,desired,alpha,.028,.25);bone.updateWorldMatrix(false,true);
  }
  palm(prefix,hp,alpha){
   const bone=this.bones.get(prefix+"Hand"),mid=this.bones.get(prefix+"HandMiddle1"),idx=this.bones.get(prefix+"HandIndex1"),pink=this.bones.get(prefix+"HandPinky1");if(!bone||!mid||!idx||!pink)return;
   const a=this.palmRest[prefix],b=this.basis(hp[9].clone().sub(hp[0]),hp[5].clone().sub(hp[17]));if(!a||!b)return;
-  const target=worldQ(bone.parent).invert().multiply(b).multiply(a.invert());bone.quaternion.slerp(target,alpha);bone.updateWorldMatrix(false,true)
+  const target=worldQ(bone.parent).invert().multiply(b).multiply(a.clone().invert());this.stableQ(bone.quaternion,target,alpha,.045,.30);bone.updateWorldMatrix(false,true)
  }
- orient(name,delta,alpha){const b=this.bones.get(name),r=this.rest.get(name);if(!b||!r)return;const par=worldQ(b.parent),local=par.clone().invert().multiply(delta).multiply(par).multiply(r.q);b.quaternion.slerp(local,alpha);b.updateWorldMatrix(false,true)}
+ orient(name,delta,alpha){const b=this.bones.get(name),r=this.rest.get(name);if(!b||!r)return;const par=worldQ(b.parent),local=par.clone().invert().multiply(delta).multiply(par).multiply(r.q);this.stableQ(b.quaternion,local,alpha,.018,.20);b.updateWorldMatrix(false,true)}
  update(dt,alpha){
   if(!this.ready)return;
   const e=this.expr;for(const mesh of this.morphs)for(const [name,i] of Object.entries(mesh.morphTargetDictionary)){let v=clamp(e[name]||0);if(name==="mouthClose")v=Math.min(v,clamp(e.jawOpen||0));mesh.morphTargetInfluences[i]=v}
@@ -96,8 +97,8 @@ export class AvatarRig{
    const ratio=n.width/Math.max(.06,measured.width);
    shift.set(clamp((measured.center.x-n.center.x)/n.width*.48,-.48,.48),clamp(-(measured.center.y-n.center.y)/n.width*.48,-.32,.32),clamp((1-ratio)*.65,-.35,.35));
   }
-  const motion=this.motionGain??1.25,limit=q=>{const a=new T.Euler().setFromQuaternion(q,"YXZ");return Q().setFromEuler(new T.Euler(clamp(a.x*motion,-.48,.48),clamp(a.y*motion,-.85,.85),clamp(a.z*motion,-.48,.48),"YXZ"))};
-  this.bodyDelta.slerp(limit(desiredBody),Math.max(alpha,.38));this.bodyOffset.lerp(shift.multiplyScalar(motion),Math.max(alpha,.30));
+  const motion=this.motionGain??1,limit=q=>{const a=new T.Euler().setFromQuaternion(q,"YXZ");return Q().setFromEuler(new T.Euler(clamp(Math.sign(a.x)*Math.max(0,Math.abs(a.x)-.028)*motion,-.48,.48),clamp(Math.sign(a.y)*Math.max(0,Math.abs(a.y)-.035)*motion,-.85,.85),clamp(Math.sign(a.z)*Math.max(0,Math.abs(a.z)-.028)*motion,-.48,.48),"YXZ"))};
+  this.stableQ(this.bodyDelta,limit(desiredBody),alpha,.025,.22);shift.multiplyScalar(motion);for(const k of ["x","y","z"]){const d=shift[k]-this.bodyOffset[k],dead=k==="z"?.035:.018;if(Math.abs(d)>dead)this.bodyOffset[k]+=Math.sign(d)*(Math.abs(d)-dead)*alpha*.48;}
   this.root.position.copy(this.rootRest).add(this.bodyOffset);
   this.root.quaternion.copy(this.rootRestQ);this.root.updateMatrixWorld(true);
   this.orient("Hips",Q().slerp(limit(desiredHip),.65),alpha);
@@ -105,12 +106,12 @@ export class AvatarRig{
   // Keep the head's observed world rotation independent of accumulated torso rotation.
   const neck=this.bones.get("Neck"),head=this.bones.get("Head");
   this.orient("Neck",Q().slerp(this.bodyDelta.clone().invert().multiply(this.headQ),.22),alpha);
-  if(head){head.parent.updateWorldMatrix(true,false);const q=worldQ(head.parent).invert().multiply(this.headQ).multiply(this.rest.get("Head").world);head.quaternion.slerp(q,Math.max(alpha,.50));head.updateWorldMatrix(false,true)}
+  if(head){head.parent.updateWorldMatrix(true,false);const q=worldQ(head.parent).invert().multiply(this.headQ).multiply(this.rest.get("Head").world);this.stableQ(head.quaternion,q,Math.max(alpha,.35),.014,.18);head.updateWorldMatrix(false,true)}
   
   for(const [side,prefix,sign] of sides){
    const ids=side==="left"?[11,13,15,23,25,27,31]:[12,14,16,24,26,28,32], [s,el,wr,hip,k,ank,toe]=ids;
    const arm=this.arms[side],leg=this.legs[side];const good=p&&[s,el,wr].every(i=>visible(p,i,.45));
-   if(p&&visible(p,s,.38)&&visible(p,el,.38)){if(this.bones.has(prefix+"Shoulder")){const rest=this.rest.get(prefix+"Shoulder"),b=this.bones.get(prefix+"Shoulder");if(rest&&b){const shoulderTilt=clamp((p[side==="left"?12:11].y-p[s].y)*2,-.25,.25);this.orient(prefix+"Shoulder",Q().setFromAxisAngle(V(0,0,1),shoulderTilt*sign),alpha)}}this.aim(prefix+"Arm",prefix+"ForeArm",dir(s,el),Math.max(alpha,.48));if(visible(p,wr,.36))this.aim(prefix+"ForeArm",prefix+"Hand",dir(el,wr),Math.max(alpha,.48));else this.resetBone(prefix+"ForeArm",alpha*.35)}
+   if(p&&visible(p,s,.38)&&visible(p,el,.38)){if(this.bones.has(prefix+"Shoulder")){const rest=this.rest.get(prefix+"Shoulder"),b=this.bones.get(prefix+"Shoulder");if(rest&&b){const shoulderTilt=clamp((p[side==="left"?12:11].y-p[s].y)*2,-.25,.25);this.orient(prefix+"Shoulder",Q().setFromAxisAngle(V(0,0,1),shoulderTilt*sign),alpha)}}this.aim(prefix+"Arm",prefix+"ForeArm",dir(s,el),Math.max(alpha,.25));if(visible(p,wr,.36))this.aim(prefix+"ForeArm",prefix+"Hand",dir(el,wr),Math.max(alpha,.25));else this.resetBone(prefix+"ForeArm",alpha*.35)}
    else if(arm.observed){this.aim(prefix+"Arm",prefix+"ForeArm",arm.targetB,alpha);this.aim(prefix+"ForeArm",prefix+"Hand",arm.targetC,alpha)}
    else{this.resetBone(prefix+"Arm",alpha*.55);this.resetBone(prefix+"ForeArm",alpha*.55)}
    if(p&&[hip,k,ank].every(i=>visible(p,i,.5))){this.aim(prefix+"UpLeg",prefix+"Leg",dir(hip,k),alpha);this.aim(prefix+"Leg",prefix+"Foot",dir(k,ank),alpha);if(visible(p,toe)&&this.bones.has(prefix+"ToeBase"))this.aim(prefix+"Foot",prefix+"ToeBase",dir(ank,toe),alpha)}
@@ -118,8 +119,8 @@ export class AvatarRig{
    const h=this.hands[side]?.world;
    if(good&&h?.length===21){
     const hp=h.map(q=>V(q.x,-q.y,-q.z)),hd=(a,b)=>hp[b].clone().sub(hp[a]).normalize();
-    this.palm(prefix,hp,Math.max(alpha,.55));
-    for(let i=0;i<5;i++){for(let j=0;j<2;j++){const bone=prefix+"Hand"+fingers[i]+(j+1),child=prefix+"Hand"+fingers[i]+(j+2),base=1+i*4+j;this.aim(bone,child,hd(base,base+1),Math.max(alpha,.58))}const end=prefix+"Hand"+fingers[i]+"3",b=this.bones.get(end);if(b){const child=b.children.find(x=>x.isBone);if(child)this.aim(end,child.name,hd(3+i*4,4+i*4),Math.max(alpha,.58));else{const r=this.rest.get(end),a=hd(2+i*4,3+i*4),c=hd(3+i*4,4+i*4);const q=Q().setFromUnitVectors(a,c),par=worldQ(b.parent);b.quaternion.slerp(par.clone().invert().multiply(q).multiply(par).multiply(r.q),Math.max(alpha,.58))}}}
+    this.palm(prefix,hp,Math.max(alpha,.32));
+    for(let i=0;i<5;i++){for(let j=0;j<2;j++){const bone=prefix+"Hand"+fingers[i]+(j+1),child=prefix+"Hand"+fingers[i]+(j+2),base=1+i*4+j;this.aim(bone,child,hd(base,base+1),Math.max(alpha,.32))}const end=prefix+"Hand"+fingers[i]+"3",b=this.bones.get(end);if(b){const child=b.children.find(x=>x.isBone);if(child)this.aim(end,child.name,hd(3+i*4,4+i*4),Math.max(alpha,.32));else{const r=this.rest.get(end),a=hd(2+i*4,3+i*4),c=hd(3+i*4,4+i*4);const q=Q().setFromUnitVectors(a,c),par=worldQ(b.parent);this.stableQ(b.quaternion,par.clone().invert().multiply(q).multiply(par).multiply(r.q),Math.max(alpha,.32),.04,.28)}}}
    }else{this.resetBone(prefix+"Hand",alpha*.65);for(const f of fingers)for(let j=1;j<=3;j++)this.resetBone(prefix+"Hand"+f+j,alpha*.65)}
   }
   this.skeleton.visible=this.debug;
@@ -137,11 +138,11 @@ export class AvatarRig{
   box.expandByScalar(.10);const center=box.getCenter(V()),half=box.getSize(V()).multiplyScalar(.5);return {center,half}
  }
  render(){
-  const {center,half}=this.framing();
+  const {center,half}=(!this.autoFrame&&this.fixedFrames[this.view])||this.framing();
   // Fit a conservative projected bounding box; adjust to actual viewport aspect and orbit.
   const radial=Math.hypot(half.x,half.z),vertical=half.y*Math.cos(this.elevation)+radial*Math.abs(Math.sin(this.elevation)),depth=radial*Math.cos(this.elevation)+half.y*Math.abs(Math.sin(this.elevation));
   const tan=Math.tan(T.MathUtils.degToRad(this.camera.fov/2)),aspect=Math.max(.25,this.camera.aspect),distance=(Math.max(vertical/tan,radial/(tan*aspect))*1.13+depth)*this.zoom;
-  if(!this.fitCenter){this.fitCenter=center.clone();this.fitDistance=distance}else{this.fitCenter.lerp(center,.22);this.fitDistance=distance>this.fitDistance?distance:this.fitDistance*.94+distance*.06}
+  if(!this.fitCenter||!this.autoFrame){this.fitCenter=center.clone();this.fitDistance=distance}else{const delta=center.clone().sub(this.fitCenter);if(delta.length()>.08)this.fitCenter.addScaledVector(delta,.035);if(distance>this.fitDistance*1.10)this.fitDistance+=(distance-this.fitDistance)*.055;else if(distance<this.fitDistance*.78)this.fitDistance+=(distance-this.fitDistance)*.008}
   this.target.copy(this.fitCenter);const d=this.fitDistance,ce=Math.cos(this.elevation);
   this.camera.position.copy(this.target).add(V(Math.sin(this.angle)*d*ce,Math.sin(this.elevation)*d,Math.cos(this.angle)*d*ce));this.camera.lookAt(this.target);this.renderer.render(this.scene,this.camera);
  }
