@@ -1,0 +1,38 @@
+name: Vérification des fichiers audio publics
+on:
+  push:
+    paths:
+      - '.github/workflows/abl-audio-cors-verification.yml'
+permissions: {}
+jobs:
+  cors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Vérifier les réponses publiques et CORS
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error
+          ORIGIN = "https://aubonlivre-audio-studio.onrender.com"
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect)
+          def probe(label, url):
+              request = urllib.request.Request(url, method="HEAD", headers={"Origin": ORIGIN, "User-Agent": "ABL-Audio-compatibility-check"})
+              try:
+                  response = opener.open(request, timeout=20)
+              except urllib.error.HTTPError as error:
+                  response = error
+              print(label, "status=", response.status, "allow-origin=", response.headers.get("Access-Control-Allow-Origin", "ABSENT"), flush=True)
+              location = response.headers.get("Location")
+              response.close()
+              return location
+          raw = "https://raw.githubusercontent.com/cardebook/goia/main/README.md"
+          asset = "https://github.com/cardebook/goia/releases/download/abl-tiny-voca-web-20261204/tiny5.json"
+          probe("raw", raw)
+          target = probe("release", asset)
+          if target:
+              probe("release-target", target)
+          PY
