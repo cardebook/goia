@@ -1,0 +1,93 @@
+import * as T from "../vendor/three.module.mjs";
+import {GLTFLoader} from "../vendor/loaders/GLTFLoader.js";
+import {clamp,visible} from "./math.mjs";
+const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z),Q=()=>new T.Quaternion(),Y=V(0,1,0);
+const sides=[["left","Left",1],["right","Right",-1]];
+const fingers=["Thumb","Index","Middle","Ring","Pinky"];
+const worldQ=b=>b.getWorldQuaternion(Q());
+const worldP=b=>b.getWorldPosition(V());
+export class AvatarRig{
+ constructor(canvas){
+  this.canvas=canvas;this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false});this.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));this.renderer.outputColorSpace=T.SRGBColorSpace;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
+  this.scene=new T.Scene();this.scene.background=new T.Color(0x282b3c);this.camera=new T.PerspectiveCamera(36,1,.01,40);this.angle=0;this.elevation=.02;this.zoom=1;this.full=false;this.target=V();
+  this.scene.add(new T.HemisphereLight(0xfff0df,0x646e8c,2));const key=new T.DirectionalLight(0xffeddb,2.7);key.position.set(-3,4,5);this.scene.add(key);const fill=new T.DirectionalLight(0xc9d9ff,1.4);fill.position.set(3,3,-4);this.scene.add(fill);
+  const floor=new T.Mesh(new T.CircleGeometry(4,64),new T.MeshStandardMaterial({color:0x34394d,roughness:.88}));floor.rotation.x=-Math.PI/2;floor.position.y=-.018;this.scene.add(floor);
+  this.root=new T.Group();this.scene.add(this.root);this.bones=new Map();this.rest=new Map();this.morphs=[];this.expr={};this.neutralMatrix=null;this.neutralHead=null;this.headQ=Q();this.pose=null;this.hands={};this.arms={};this.legs={};this.debug=false;this.ready=false;this.poseVisible=false;
+  this.controls();this.resize();this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(canvas.parentElement);
+  this.loaded=this.load(); // no procedural fallback: fail explicitly if model cannot load.
+ }
+ async load(){
+  const gltf=await new GLTFLoader().loadAsync(new URL("../avatars/aarav.glb",import.meta.url).href);this.model=gltf.scene;this.root.add(this.model);
+  this.model.traverse(o=>{if(o.isBone)this.bones.set(o.name,o);if(o.isMesh){o.frustumCulled=false;if(o.morphTargetDictionary&&o.morphTargetInfluences)this.morphs.push(o);}});
+  const b=new T.Box3().setFromObject(this.model);const size=b.getSize(V()),center=b.getCenter(V());if(size.y<.01||!this.bones.has("Head"))throw Error("Rig humain invalide");
+  this.model.scale.multiplyScalar(1.78/size.y);this.model.updateMatrixWorld(true);const box=new T.Box3().setFromObject(this.model);const mid=box.getCenter(V());this.model.position.add(V(-mid.x,-box.min.y,-mid.z));this.model.updateMatrixWorld(true);
+  for(const [name,bone] of this.bones){this.rest.set(name,{q:bone.quaternion.clone(),p:bone.position.clone(),world:worldQ(bone)});}
+  this.head=this.bones.get("Head");this.neck=this.bones.get("Neck");
+  // Detect front orientation from the anatomical shoulders; correct imported backward-facing assets.
+  const l=worldP(this.bones.get("LeftArm")),r=worldP(this.bones.get("RightArm"));if(l.x<r.x){this.root.rotation.y=Math.PI;this.root.updateMatrixWorld(true);for(const [n,bone] of this.bones)this.rest.get(n).world=worldQ(bone)}
+  for(const [side,prefix,sign] of sides){
+   this.arms[side]={observed:false,targetB:V(sign*.5,-.35,0),targetC:V(sign*.3,-.4,.15),a:V(),b:V(),c:V()};
+   this.legs[side]={observed:false};
+  }
+  this.skeleton=new T.SkeletonHelper(this.model);this.skeleton.visible=false;this.scene.add(this.skeleton);
+  this.ready=true;this.render();
+  const names=new Set(this.morphs.flatMap(o=>Object.keys(o.morphTargetDictionary)));
+  this.report={bones:this.bones.size,morphNames:[...names],meshes:this.morphs.length};return this.report
+ }
+ resize(){const r=this.canvas.parentElement.getBoundingClientRect();this.renderer.setSize(Math.max(2,Math.round(r.width)),Math.max(2,Math.round(r.height)),false);this.camera.aspect=Math.max(2,r.width)/Math.max(2,r.height);this.camera.updateProjectionMatrix();this.render()}
+ controls(){let drag=null;this.canvas.addEventListener("pointerdown",e=>{drag=[e.clientX,e.clientY];this.canvas.setPointerCapture(e.pointerId)});this.canvas.addEventListener("pointermove",e=>{if(!drag)return;this.angle+=(drag[0]-e.clientX)*.009;this.elevation=clamp(this.elevation+(e.clientY-drag[1])*.007,-.45,.7);drag=[e.clientX,e.clientY]});this.canvas.addEventListener("pointerup",()=>drag=null);this.canvas.addEventListener("pointercancel",()=>drag=null);this.canvas.addEventListener("wheel",e=>{e.preventDefault();this.zoom=clamp(this.zoom*Math.exp(e.deltaY*.001),.65,1.9)},{passive:false})}
+ setView(full){this.full=full;this.resetView()}
+ resetView(){this.angle=0;this.elevation=.02;this.zoom=1}
+ setNeutral(matrix){this.neutralMatrix=matrix?.length===16?this.rotation(matrix):null}
+ rotation(m){return new T.Matrix4().extractRotation(new T.Matrix4().fromArray(m))}
+ faceInput(scores,pose,matrix,alpha){
+  for(const k of Object.keys({...this.expr,...scores})){const fast=/^(eyeBlink|jaw|mouth)/.test(k);const a=fast?Math.max(alpha,.68):alpha;const val=clamp(scores[k]||0);this.expr[k]=(this.expr[k]||0)*(1-a)+val*a}
+  let desired=Q().setFromEuler(new T.Euler(-(pose.pitch||0),pose.yaw||0,-(pose.roll||0),"YXZ"));
+  if(matrix?.length===16&&matrix.every(Number.isFinite)){
+   let rot=this.rotation(matrix);if(this.neutralMatrix)rot.multiply(this.neutralMatrix.clone().invert());
+   const e=new T.Euler().setFromRotationMatrix(rot,"YXZ");
+   if(Number.isFinite(e.x)&&Math.abs(e.x)<1.3&&Math.abs(e.y)<1.55&&Math.abs(e.z)<1.4)desired.setFromEuler(new T.Euler(clamp(e.x,-.75,.75),clamp(-e.y,-1.15,1.15),clamp(-e.z,-.75,.75),"YXZ"));
+  }
+  this.headQ.slerp(desired,Math.max(alpha,.45));
+ }
+ poseInput(p,w,alpha){this.poseVisible=!!(p&&visible(p,11)&&visible(p,12));this.pose=this.poseVisible?{p,w}:null;}
+ handsInput(h){this.hands=h||{};}
+ resetBone(name,alpha){const b=this.bones.get(name),r=this.rest.get(name);if(b&&r)b.quaternion.slerp(r.q,alpha)}
+ aim(name,childName,direction,alpha){
+  const bone=this.bones.get(name),child=this.bones.get(childName),r=this.rest.get(name);if(!bone||!child||!r||!direction||direction.lengthSq()<.001)return;
+  // Rest local child direction transformed by the bone's rest orientation. Solve in parent coordinates.
+  bone.parent.updateWorldMatrix(true,false);const parent=worldQ(bone.parent),target=direction.clone().normalize().applyQuaternion(parent.clone().invert());
+  const localAxis=child.position.clone().normalize().applyQuaternion(r.q);
+  if(localAxis.lengthSq()<.001)return;const desired=Q().setFromUnitVectors(localAxis,target).multiply(r.q);
+  bone.quaternion.slerp(desired,alpha);bone.updateWorldMatrix(false,true);
+ }
+ orient(name,delta,alpha){const b=this.bones.get(name),r=this.rest.get(name);if(!b||!r)return;const par=worldQ(b.parent),local=par.clone().invert().multiply(delta).multiply(par).multiply(r.q);b.quaternion.slerp(local,alpha);b.updateWorldMatrix(false,true)}
+ update(dt,alpha){
+  if(!this.ready)return;
+  const e=this.expr;for(const mesh of this.morphs)for(const [name,i] of Object.entries(mesh.morphTargetDictionary)){let v=clamp(e[name]||0);if(name==="mouthClose")v=Math.min(v,clamp(e.jawOpen||0));mesh.morphTargetInfluences[i]=v}
+  const head=this.bones.get("Head"),neck=this.bones.get("Neck");
+  const delta=this.headQ.clone();this.orient("Neck",Q().slerp(delta,.25),alpha);this.orient("Head",Q().slerp(delta,.75),alpha);
+  const data=this.pose;
+  let p=data?.p,src=data?.w?.length===33?data.w:p;
+  const pt=i=>V(-src[i].x,-src[i].y,-src[i].z),dir=(a,b)=>pt(b).sub(pt(a)).normalize();
+  // World axes are converted to avatar-facing axes; no dependence on display mirror.
+  if(p&&[11,12,23,24].every(i=>visible(p,i))){const a=pt(11).add(pt(12)).multiplyScalar(.5),b=pt(23).add(pt(24)).multiplyScalar(.5);const up=a.sub(b).normalize(),d=Q().setFromUnitVectors(Y,up);this.orient("Spine",Q().slerp(d,.6),alpha)}else this.resetBone("Spine",alpha);
+  for(const [side,prefix,sign] of sides){
+   const ids=side==="left"?[11,13,15,23,25,27,31]:[12,14,16,24,26,28,32], [s,el,wr,hip,k,ank,toe]=ids;
+   const arm=this.arms[side],leg=this.legs[side];const good=p&&[s,el,wr].every(i=>visible(p,i,.45));
+   if(good){this.aim(prefix+"Arm",prefix+"ForeArm",dir(s,el),alpha);this.aim(prefix+"ForeArm",prefix+"Hand",dir(el,wr),alpha)}
+   else if(arm.observed){this.aim(prefix+"Arm",prefix+"ForeArm",arm.targetB,alpha);this.aim(prefix+"ForeArm",prefix+"Hand",arm.targetC,alpha)}
+   else{this.resetBone(prefix+"Arm",alpha*.55);this.resetBone(prefix+"ForeArm",alpha*.55)}
+   if(p&&[hip,k,ank].every(i=>visible(p,i,.5))){this.aim(prefix+"UpLeg",prefix+"Leg",dir(hip,k),alpha);this.aim(prefix+"Leg",prefix+"Foot",dir(k,ank),alpha);if(visible(p,toe)&&this.bones.has(prefix+"ToeBase"))this.aim(prefix+"Foot",prefix+"ToeBase",dir(ank,toe),alpha)}
+   else{for(const n of ["UpLeg","Leg","Foot"])this.resetBone(prefix+n,alpha*.45)}
+   const h=this.hands[side]?.world;
+   if(good&&h?.length===21){
+    const hp=h.map(q=>V(-q.x,-q.y,-q.z)),hd=(a,b)=>hp[b].clone().sub(hp[a]).normalize();
+    this.aim(prefix+"Hand",prefix+"HandMiddle1",hd(0,9),Math.max(alpha,.55));
+    for(let i=0;i<5;i++){for(let j=0;j<2;j++){const bone=prefix+"Hand"+fingers[i]+(j+1),child=prefix+"Hand"+fingers[i]+(j+2),base=1+i*4+j;this.aim(bone,child,hd(base,base+1),Math.max(alpha,.58))}const end=prefix+"Hand"+fingers[i]+"3",b=this.bones.get(end);if(b){const child=b.children.find(x=>x.isBone);if(child)this.aim(end,child.name,hd(3+i*4,4+i*4),Math.max(alpha,.58));else{const r=this.rest.get(end),a=hd(2+i*4,3+i*4),c=hd(3+i*4,4+i*4);const q=Q().setFromUnitVectors(a,c),par=worldQ(b.parent);b.quaternion.slerp(par.clone().invert().multiply(q).multiply(par).multiply(r.q),Math.max(alpha,.58))}}}
+   }else{this.resetBone(prefix+"Hand",alpha*.65);for(const f of fingers)for(let j=1;j<=3;j++)this.resetBone(prefix+"Hand"+f+j,alpha*.65)}
+  }
+  this.skeleton.visible=this.debug;
+ }
+ render(){const y=this.full?.90:1.43,d=(this.full?3.4:1.66)*this.zoom;this.target.set(0,y,0);this.camera.position.set(Math.sin(this.angle)*d,y+Math.sin(this.elevation)*d,Math.cos(this.angle)*d);this.camera.lookAt(this.target);this.renderer.render(this.scene,this.camera)}
+}

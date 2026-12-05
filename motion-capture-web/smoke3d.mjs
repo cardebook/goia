@@ -9,7 +9,7 @@ try{
  browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"],protocolTimeout:180000});
  const page=await browser.newPage();await page.setViewport({width:1400,height:1000});const errors=[];page.on("pageerror",e=>{errors.push(e.message);console.log("PAGE ERROR",e.message)});
  await page.goto("http://127.0.0.1:"+server.address().port+"/3d/",{waitUntil:"networkidle0"});
- await page.waitForFunction(()=>!document.querySelector("#demo").disabled&&document.querySelector("#avatar").width>10);
+ await page.waitForFunction(()=>window.ABL_RIG_REPORT&& !document.querySelector("#demo").disabled&&document.querySelector("#avatar").width>10,{timeout:60000});const inventory=await page.evaluate(()=>window.ABL_RIG_REPORT);assert(inventory.bones>=45);assert(inventory.morphNames.includes("jawOpen")&&inventory.morphNames.includes("eyeBlinkLeft"));console.log("Loaded actual skinned human and expression targets:",JSON.stringify(inventory));
  await page.click("#demo");await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("simulée"));await page.click("#full");
  const render=await page.evaluate(()=>{const c=document.querySelector("#avatar"),gl=c.getContext("webgl2")||c.getContext("webgl");return {width:c.width,height:c.height,webgl:!!gl}});
  assert(render.webgl&&render.width>100&&render.height>100);await page.screenshot({path:process.env.ABL_3D_SCREENSHOT||"/tmp/abl-3d.png",fullPage:true});

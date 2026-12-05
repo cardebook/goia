@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Package the exact ABL model, local WASM runtime and web client."""
-import hashlib, json, pathlib, shutil, subprocess, sys, tempfile
+import hashlib, json, pathlib, shutil, subprocess, sys, tempfile, urllib.request, struct
 ROOT=pathlib.Path(__file__).resolve().parent
 DIST=ROOT/"dist"
 if DIST.exists():shutil.rmtree(DIST)
@@ -33,6 +33,36 @@ with tempfile.TemporaryDirectory() as tmp:
     three=root/"npm"/"node_modules"/"three"
     shutil.copy(three/"build"/"three.module.js",vendor/"three.module.mjs")
     shutil.copy(three/"LICENSE",vendor/"THREE-LICENSE.txt")
+    (vendor/"loaders").mkdir()
+    shutil.copy(three/"examples"/"jsm"/"loaders"/"GLTFLoader.js",vendor/"loaders"/"GLTFLoader.js")
+    shutil.copytree(three/"examples"/"jsm"/"utils",vendor/"utils")
+    # Existing MIT-licensed Rocketbox human, byte-pinned converted GLB, no third-party runtime.
+    avatars=DIST/"avatars";avatars.mkdir()
+    origin="https://raw.githubusercontent.com/927tanmay/react-ai-voice-avatar/fc1398c2f8ba600c3676a5277684ed4f3e2731d7/assets/avatars/"
+    def get(url):
+        with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"ABL-Avatar/1.0"}),timeout=90) as r:return r.read()
+    raw=get(origin+"aarav.glb")
+    assert len(raw)==4673948
+    assert hashlib.sha1(("blob "+str(len(raw))+"\0").encode()+raw).hexdigest()=="e5d6c4c3319e0e45f7715b05605f695295849654"
+    assert raw[:4]==b"glTF"
+    size,kind=struct.unpack_from("<II",raw,12);assert kind==0x4e4f534a
+    g=json.loads(raw[20:20+size])
+    names={x.get("name","") for x in g["nodes"]}
+    morphs={n for mesh in g["meshes"] for n in mesh.get("extras",{}).get("targetNames",[])}
+    canon=set("browDownLeft browDownRight browInnerUp browOuterUpLeft browOuterUpRight cheekPuff cheekSquintLeft cheekSquintRight eyeBlinkLeft eyeBlinkRight eyeLookDownLeft eyeLookDownRight eyeLookInLeft eyeLookInRight eyeLookOutLeft eyeLookOutRight eyeLookUpLeft eyeLookUpRight eyeSquintLeft eyeSquintRight eyeWideLeft eyeWideRight jawForward jawLeft jawOpen jawRight mouthClose mouthDimpleLeft mouthDimpleRight mouthFrownLeft mouthFrownRight mouthFunnel mouthLeft mouthLowerDownLeft mouthLowerDownRight mouthPressLeft mouthPressRight mouthPucker mouthRight mouthRollLower mouthRollUpper mouthShrugLower mouthShrugUpper mouthSmileLeft mouthSmileRight mouthStretchLeft mouthStretchRight mouthUpperUpLeft mouthUpperUpRight noseSneerLeft noseSneerRight tongueOut".split())
+    required={"Head","Neck","Hips","Spine"}|{side+part for side in ("Left","Right") for part in ("Arm","ForeArm","Hand","UpLeg","Leg","Foot")}|{side+"Hand"+finger+str(i) for side in ("Left","Right") for finger in ("Thumb","Index","Middle","Ring","Pinky") for i in (1,2,3)}
+    assert required<=names,sorted(required-names)
+    assert len(canon&morphs)>=50 and {"jawOpen","eyeBlinkLeft","eyeBlinkRight","mouthPucker","mouthSmileLeft","mouthSmileRight"}<=morphs
+    assert g.get("skins") and g.get("images") and all("uri" not in b for b in g["buffers"])
+    assert not g.get("extensionsRequired"),g.get("extensionsRequired")
+    (avatars/"aarav.glb").write_bytes(raw)
+    (avatars/"SOURCE.md").write_bytes(get(origin+"LICENSE.md"))
+    lic=get("https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/master/LICENSE.md")
+    assert b"MIT License" in lic and b"Microsoft" in lic
+    (avatars/"LICENSE-Microsoft-Rocketbox.txt").write_bytes(lic)
+    report={"source":"Microsoft Rocketbox Male_Adult_04, converted by 927tanmay/react-ai-voice-avatar","license":"MIT; preserve copyright notice","revision":"fc1398c2f8ba600c3676a5277684ed4f3e2731d7","sha256":hashlib.sha256(raw).hexdigest(),"bytes":len(raw),"nodes":len(g["nodes"]),"skins":len(g["skins"]),"images":len(g["images"]),"arkit_names":sorted(canon&morphs),"missing_arkit":sorted(canon-morphs),"required_bones":sorted(required)}
+    (avatars/"manifest.json").write_text(json.dumps(report,indent=2))
+    print("Rocketbox avatar verified:",json.dumps(report),flush=True)
     shutil.copytree(ROOT/"3d",DIST/"3d")
     for p in (DIST/"3d").glob("*.mjs"):subprocess.run(["node","--check",str(p)],check=True)
     model=DIST/"models"/"face_landmarker.task"
