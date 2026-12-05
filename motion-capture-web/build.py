@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for p in (root/"models").rglob("*"):
         if p.is_file() and any(k in p.name.upper() for k in ("LICENSE","NOTICE")):
             shutil.copy(p,DIST/"models"/p.name)
-    subprocess.run(["npm","install","--prefix",str(root/"npm"),"--no-audit","--no-fund","--ignore-scripts","@mediapipe/tasks-vision@0.10.14","three@0.160.1"],check=True,timeout=180)
+    subprocess.run(["npm","install","--prefix",str(root/"npm"),"--no-audit","--no-fund","--ignore-scripts","@mediapipe/tasks-vision@0.10.14","three@0.160.1","delaunator@5.0.1"],check=True,timeout=180)
     pkg=root/"npm"/"node_modules"/"@mediapipe"/"tasks-vision"
     vendor=DIST/"vendor";vendor.mkdir()
     shutil.copy(pkg/"vision_bundle.mjs",vendor)
@@ -33,6 +33,9 @@ with tempfile.TemporaryDirectory() as tmp:
     three=root/"npm"/"node_modules"/"three"
     shutil.copy(three/"build"/"three.module.js",vendor/"three.module.mjs")
     shutil.copy(three/"LICENSE",vendor/"THREE-LICENSE.txt")
+    dela=root/"npm"/"node_modules"/"delaunator"
+    shutil.copy(dela/"delaunator.min.js",vendor/"delaunator.js")
+    shutil.copy(dela/"LICENSE",vendor/"DELAUNATOR-LICENSE.txt")
     (vendor/"loaders").mkdir()
     shutil.copy(three/"examples"/"jsm"/"loaders"/"GLTFLoader.js",vendor/"loaders"/"GLTFLoader.js")
     shutil.copytree(three/"examples"/"jsm"/"utils",vendor/"utils")

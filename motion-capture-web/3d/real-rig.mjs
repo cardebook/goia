@@ -138,6 +138,7 @@ export class AvatarRig{
   box.expandByScalar(.10);const center=box.getCenter(V()),half=box.getSize(V()).multiplyScalar(.5);return {center,half}
  }
  render(){
+  if(this.personalActive&&this.personal){this.personal.render(this.renderer,this.camera.aspect,this.view,this.angle,this.elevation,this.zoom);return;}
   const {center,half}=(!this.autoFrame&&this.fixedFrames[this.view])||this.framing();
   // Fit a conservative projected bounding box; adjust to actual viewport aspect and orbit.
   const radial=Math.hypot(half.x,half.z),vertical=half.y*Math.cos(this.elevation)+radial*Math.abs(Math.sin(this.elevation)),depth=radial*Math.cos(this.elevation)+half.y*Math.abs(Math.sin(this.elevation));

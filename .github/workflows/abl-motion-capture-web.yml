@@ -24,7 +24,7 @@ jobs:
           cd motion-capture-web
           curl -fL --retry 3 https://storage.googleapis.com/mediapipe-assets/pose.jpg -o /tmp/abl-pose.jpg
           curl -fL --retry 3 https://storage.googleapis.com/mediapipe-tasks/hand_landmarker/woman_hands.jpg -o /tmp/abl-hand.jpg
-          ABL_3D_SCREENSHOT="$RUNNER_TEMP/abl-3d.png" node smoke3d.mjs dist /tmp/abl-portrait.jpg /tmp/abl-pose.jpg /tmp/abl-hand.jpg
+          ABL_3D_SCREENSHOT="$RUNNER_TEMP/abl-3d.png" ABL_PERSONAL_SCREENSHOT="$RUNNER_TEMP/abl-personal.png" node smoke3d.mjs dist /tmp/abl-portrait.jpg /tmp/abl-pose.jpg /tmp/abl-hand.jpg
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -33,4 +33,5 @@ jobs:
             motion-capture-web/dist/
             ${{ runner.temp }}/abl-motion-test.png
             ${{ runner.temp }}/abl-3d.png
+            ${{ runner.temp }}/abl-personal.png
           retention-days: 7
