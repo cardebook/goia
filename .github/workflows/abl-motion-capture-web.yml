@@ -19,6 +19,12 @@ jobs:
           npm install --no-audit --no-fund --ignore-scripts puppeteer-core@23.8.0
           curl -fL --retry 3 https://storage.googleapis.com/mediapipe-assets/portrait.jpg -o /tmp/abl-portrait.jpg
           ABL_SCREENSHOT="$RUNNER_TEMP/abl-motion-test.png" node smoke.mjs dist /tmp/abl-portrait.jpg
+      - name: Real 3D WebGL and three-model browser validation
+        run: |
+          cd motion-capture-web
+          curl -fL --retry 3 https://storage.googleapis.com/mediapipe-assets/pose.jpg -o /tmp/abl-pose.jpg
+          curl -fL --retry 3 https://storage.googleapis.com/mediapipe-assets/hand.jpg -o /tmp/abl-hand.jpg
+          ABL_3D_SCREENSHOT="$RUNNER_TEMP/abl-3d.png" node smoke3d.mjs dist /tmp/abl-portrait.jpg /tmp/abl-pose.jpg /tmp/abl-hand.jpg
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -26,4 +32,5 @@ jobs:
           path: |
             motion-capture-web/dist/
             ${{ runner.temp }}/abl-motion-test.png
+            ${{ runner.temp }}/abl-3d.png
           retention-days: 7

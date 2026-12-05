@@ -1,0 +1,21 @@
+import http from "node:http";
+import fs from "node:fs";import path from "node:path";import assert from "node:assert/strict";import puppeteer from "puppeteer-core";
+const root=path.resolve(process.argv[2]),files=process.argv.slice(3).map(p=>fs.readFileSync(p).toString("base64"));
+const mime={".html":"text/html",".mjs":"application/javascript",".js":"application/javascript",".css":"text/css",".wasm":"application/wasm",".json":"application/json",".task":"application/octet-stream"};
+const server=http.createServer((req,res)=>{let p=path.resolve(root,"."+new URL(req.url,"http://localhost").pathname);if(p!==root&&!p.startsWith(root+path.sep)){res.writeHead(403).end();return}try{if(fs.statSync(p).isDirectory())p=path.join(p,"index.html");res.setHeader("Content-Type",mime[path.extname(p)]||"application/octet-stream");fs.createReadStream(p).pipe(res)}catch{res.writeHead(404).end()}});
+let browser;
+try{
+ await new Promise(r=>server.listen(0,"127.0.0.1",r));
+ browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"],protocolTimeout:180000});
+ const page=await browser.newPage();await page.setViewport({width:1400,height:1000});const errors=[];page.on("pageerror",e=>{errors.push(e.message);console.log("PAGE ERROR",e.message)});
+ await page.goto("http://127.0.0.1:"+server.address().port+"/3d/",{waitUntil:"networkidle0"});
+ await page.waitForFunction(()=>!document.querySelector("#demo").disabled&&document.querySelector("#avatar").width>10);
+ await page.click("#demo");await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("simulée"));await page.click("#full");
+ const render=await page.evaluate(()=>{const c=document.querySelector("#avatar"),gl=c.getContext("webgl2")||c.getContext("webgl");return {width:c.width,height:c.height,webgl:!!gl}});
+ assert(render.webgl&&render.width>100&&render.height>100);await page.screenshot({path:process.env.ABL_3D_SCREENSHOT||"/tmp/abl-3d.png",fullPage:true});
+ await page.click("#stop");
+ const results=await page.evaluate(async data=>{const {makeTrackers}=await import("./app.mjs");const d=await makeTrackers("IMAGE");try{const results=[];for(const b of data){const im=new Image();im.src="data:image/jpeg;base64,"+b;await im.decode();const f=d.face.detect(im),p=d.pose.detect(im),h=d.hands.detect(im);results.push({face:f.faceLandmarks[0]?.length||0,coeff:f.faceBlendshapes[0]?.categories?.length||0,pose:p.landmarks[0]?.length||0,hands:h.landmarks.map(x=>x.length)})}return results}finally{d.face.close();d.pose.close();d.hands.close()}},files);
+ console.log("Real three-model CPU WASM inference:",JSON.stringify(results));assert(results.some(x=>x.face===478&&x.coeff===52));assert(results.some(x=>x.pose===33));assert(results.some(x=>x.hands.includes(21)));
+ await page.evaluate(async b=>{const im=new Image();im.src="data:image/jpeg;base64,"+b;await im.decode();const c=document.createElement("canvas");c.width=640;c.height=480;const x=c.getContext("2d");const draw=()=>{x.fillStyle="#202020";x.fillRect(0,0,640,480);const z=Math.min(640/im.width,480/im.height);x.drawImage(im,(640-im.width*z)/2,(480-im.height*z)/2,im.width*z,im.height*z)};draw();const stream=c.captureStream(24);setInterval(draw,42);navigator.mediaDevices.getUserMedia=async()=>stream},files[0]);
+ await page.click("#start");await page.waitForFunction(()=>document.querySelector("#faceCount").textContent==="478",{timeout:120000});await page.click("#calibrate");await page.click("#record");await page.waitForFunction(()=>document.querySelector("#clock").textContent!=="00:00",{timeout:30000});await page.click("#record");await page.waitForFunction(()=>!document.querySelector("#saveVideo").disabled&&!document.querySelector("#saveData").disabled,{timeout:30000});await page.click("#stop");assert.equal(await page.$eval("#video",v=>v.srcObject),null);assert.deepEqual(errors,[]);console.log("Actual video face tracking, 3D render, calibration, local MediaRecorder without microphone and export passed. Physical mic not tested.")
+}catch(e){console.error(e);process.exitCode=1}finally{await browser?.close();server.close()}
