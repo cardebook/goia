@@ -7,32 +7,48 @@ permissions: {}
 jobs:
   cors:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
-      - name: Vérifier les réponses publiques et CORS
+      - name: Vérifier les en-têtes et les fichiers dans Chromium
         shell: bash
         run: |
-          python3 - <<'PY'
-          import urllib.request, urllib.error
-          ORIGIN = "https://aubonlivre-audio-studio.onrender.com"
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  return None
-          opener = urllib.request.build_opener(NoRedirect)
-          def probe(label, url):
-              request = urllib.request.Request(url, method="HEAD", headers={"Origin": ORIGIN, "User-Agent": "ABL-Audio-compatibility-check"})
-              try:
-                  response = opener.open(request, timeout=20)
-              except urllib.error.HTTPError as error:
-                  response = error
-              print(label, "status=", response.status, "allow-origin=", response.headers.get("Access-Control-Allow-Origin", "ABSENT"), flush=True)
-              location = response.headers.get("Location")
-              response.close()
-              return location
-          raw = "https://raw.githubusercontent.com/cardebook/goia/main/studio/restore_model.py"
-          asset = "https://github.com/cardebook/goia/releases/download/abl-tiny-voca-web-20261204/tiny5.json"
-          probe("raw", raw)
-          target = probe("release", asset)
-          if target:
-              probe("release-target", target)
-          PY
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/abl-cors" --no-audit --no-fund puppeteer-core@23.8.0
+          NODE_PATH="$RUNNER_TEMP/abl-cors/node_modules" node - <<'NODE'
+          const assert = require("node:assert/strict");
+          const http = require("node:http");
+          const puppeteer = require("puppeteer-core");
+          const root = "https://raw.githubusercontent.com/cardebook/goia/bd9a535921d9409e883cbdce0f33611f720efeda/audio-browser/models/";
+          const models = [
+            {name: "tiny2.onnx", bytes: 21373942, sha: "d551858327d8d56704f7e5126e33ae4d71b2c931e98d612b7073ab1836157a04"},
+            {name: "tiny5.onnx", bytes: 22410419, sha: "041c6ab997deeec0437f7769b8da78553efaa378408682de249d680f083fec80"}
+          ];
+          const server = http.createServer((request, response) => {
+            response.writeHead(200, {"Content-Type": "text/html"});
+            response.end("<!doctype html><title>Vérification audio</title>");
+          });
+          (async () => {
+            let browser;
+            try {
+              await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+              browser = await puppeteer.launch({headless: true, executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"]});
+              const page = await browser.newPage();
+              await page.goto("http://127.0.0.1:" + server.address().port);
+              for (const model of models) {
+                const result = await page.evaluate(async url => {
+                  const response = await fetch(url);
+                  if (!response.ok) throw Error("HTTP " + response.status);
+                  const bytes = await response.arrayBuffer();
+                  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(x => x.toString(16).padStart(2, "0")).join("");
+                  return {size: bytes.byteLength, hash};
+                }, root + model.name);
+                assert.equal(result.size, model.bytes);
+                assert.equal(result.hash, model.sha);
+                console.log(model.name + " : téléchargement et intégrité vérifiés dans Chromium (" + result.size + " octets)");
+              }
+            } finally {
+              if (browser) await browser.close();
+              server.close();
+            }
+          })().catch(error => {console.error(error); process.exitCode = 1});
+          NODE
