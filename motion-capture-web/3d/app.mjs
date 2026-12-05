@@ -32,7 +32,7 @@ function drawCamera(){const w=mesh.width,h=mesh.height;ctx.clearRect(0,0,w,h);ct
  if($("bodyOn").checked){drawConnections(p,lib.PoseLandmarker.POSE_CONNECTIONS,"#b5a2ff",2.4);drawDots(p,"#e2d5ff",2.7)}if($("handsOn").checked)for(const h of hr?.landmarks||[]){drawConnections(h,lib.HandLandmarker.HAND_CONNECTIONS,"#ffcf85",2);drawDots(h,"#ffe0a4",2.2)}
  }ctx.restore()}
 function detect(now){
- const t=performance.now();fr=face.detectForVideo(video,now);last.face=now;raw=scores(fr);head=headPose(fr?.faceLandmarks?.[0],mesh.width,mesh.height,true);matrix=fr?.facialTransformationMatrixes?.[0]?.data?Array.from(fr.facialTransformationMatrixes[0].data):null;
+ const t=performance.now();fr=face.detectForVideo(video,now);last.face=now;raw=scores(fr);head=headPose(fr?.faceLandmarks?.[0],mesh.width,mesh.height,false);matrix=fr?.facialTransformationMatrixes?.[0]?.data?Array.from(fr.facialTransformationMatrixes[0].data):null;
  // Body and hands have lower cadence than face to preserve responsive lip tracking.
  if($("bodyOn").checked){if(now-last.pose>=1000/12||!last.pose){pr=pose.detectForVideo(video,now);last.pose=now}}else pr=null;
  if($("handsOn").checked){if(now-last.hands>=1000/12||!last.hands){hr=hands.detectForVideo(video,now);last.hands=now}}else hr=null;

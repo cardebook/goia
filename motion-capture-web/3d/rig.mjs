@@ -70,7 +70,7 @@ export class AvatarRig{
  }
  poseInput(p,w,alpha){
   this.poseVisible=!!(p&&visible(p,11)&&visible(p,12));
-  if(!this.poseVisible)return;
+  if(!this.poseVisible){for(const a of Object.values(this.arms))a.observed=false;for(const l of Object.values(this.legs))l.observed=false;this.bodyTurn*=1-alpha;this.bodyPitch*=1-alpha;this.bodyRoll*=1-alpha;return;}
   // World axes from MediaPipe: image-right, down, away; avatar front is +Z.
   const source=w?.length===33?w:p;
   const point=i=>V(source[i].x,-source[i].y,-source[i].z);
