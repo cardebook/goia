@@ -61,6 +61,13 @@ export class AvatarRig{
   if(localAxis.lengthSq()<.001)return;const desired=Q().setFromUnitVectors(localAxis,target).multiply(r.q);
   bone.quaternion.slerp(desired,alpha);bone.updateWorldMatrix(false,true);
  }
+ palm(prefix,hp,alpha){
+  const bone=this.bones.get(prefix+"Hand"),mid=this.bones.get(prefix+"HandMiddle1"),idx=this.bones.get(prefix+"HandIndex1"),pink=this.bones.get(prefix+"HandPinky1");if(!bone||!mid||!idx||!pink)return;
+  const basis=(y,x)=>{y=y.clone().normalize();x=x.clone().addScaledVector(y,-x.dot(y)).normalize();const z=x.clone().cross(y).normalize();if(z.lengthSq()<.5)return null;return Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z))};
+  const origin=worldP(bone),inv=worldQ(bone).invert(),local=i=>worldP(i).sub(origin).applyQuaternion(inv);
+  const a=basis(local(mid),local(idx).sub(local(pink))),b=basis(hp[9].clone().sub(hp[0]),hp[5].clone().sub(hp[17]));if(!a||!b)return;
+  const target=worldQ(bone.parent).invert().multiply(b).multiply(a.invert());bone.quaternion.slerp(target,alpha);bone.updateWorldMatrix(false,true)
+ }
  orient(name,delta,alpha){const b=this.bones.get(name),r=this.rest.get(name);if(!b||!r)return;const par=worldQ(b.parent),local=par.clone().invert().multiply(delta).multiply(par).multiply(r.q);b.quaternion.slerp(local,alpha);b.updateWorldMatrix(false,true)}
  update(dt,alpha){
   if(!this.ready)return;
@@ -69,7 +76,7 @@ export class AvatarRig{
   const delta=this.headQ.clone();this.orient("Neck",Q().slerp(delta,.25),alpha);this.orient("Head",Q().slerp(delta,.75),alpha);
   const data=this.pose;
   let p=data?.p,src=data?.w?.length===33?data.w:p;
-  const pt=i=>V(-src[i].x,-src[i].y,-src[i].z),dir=(a,b)=>pt(b).sub(pt(a)).normalize();
+  const pt=i=>V(src[i].x,-src[i].y,-src[i].z),dir=(a,b)=>pt(b).sub(pt(a)).normalize();
   // World axes are converted to avatar-facing axes; no dependence on display mirror.
   if(p&&[11,12,23,24].every(i=>visible(p,i))){const a=pt(11).add(pt(12)).multiplyScalar(.5),b=pt(23).add(pt(24)).multiplyScalar(.5);const up=a.sub(b).normalize(),d=Q().setFromUnitVectors(Y,up);this.orient("Spine",Q().slerp(d,.6),alpha)}else this.resetBone("Spine",alpha);
   for(const [side,prefix,sign] of sides){
@@ -82,8 +89,8 @@ export class AvatarRig{
    else{for(const n of ["UpLeg","Leg","Foot"])this.resetBone(prefix+n,alpha*.45)}
    const h=this.hands[side]?.world;
    if(good&&h?.length===21){
-    const hp=h.map(q=>V(-q.x,-q.y,-q.z)),hd=(a,b)=>hp[b].clone().sub(hp[a]).normalize();
-    this.aim(prefix+"Hand",prefix+"HandMiddle1",hd(0,9),Math.max(alpha,.55));
+    const hp=h.map(q=>V(q.x,-q.y,-q.z)),hd=(a,b)=>hp[b].clone().sub(hp[a]).normalize();
+    this.palm(prefix,hp,Math.max(alpha,.55));
     for(let i=0;i<5;i++){for(let j=0;j<2;j++){const bone=prefix+"Hand"+fingers[i]+(j+1),child=prefix+"Hand"+fingers[i]+(j+2),base=1+i*4+j;this.aim(bone,child,hd(base,base+1),Math.max(alpha,.58))}const end=prefix+"Hand"+fingers[i]+"3",b=this.bones.get(end);if(b){const child=b.children.find(x=>x.isBone);if(child)this.aim(end,child.name,hd(3+i*4,4+i*4),Math.max(alpha,.58));else{const r=this.rest.get(end),a=hd(2+i*4,3+i*4),c=hd(3+i*4,4+i*4);const q=Q().setFromUnitVectors(a,c),par=worldQ(b.parent);b.quaternion.slerp(par.clone().invert().multiply(q).multiply(par).multiply(r.q),Math.max(alpha,.58))}}}
    }else{this.resetBone(prefix+"Hand",alpha*.65);for(const f of fingers)for(let j=1;j<=3;j++)this.resetBone(prefix+"Hand"+f+j,alpha*.65)}
   }
