@@ -1,0 +1,29 @@
+name: ABL live face capture web validation
+on:
+  push:
+    branches: [abl-motion-capture-live-20261205]
+    paths: ['motion-capture-web/**','.github/workflows/abl-motion-capture-web.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore exact plugin model and package browser app
+        run: python motion-capture-web/build.py
+      - name: Actual WASM CPU face detection and video tracking
+        run: |
+          cd motion-capture-web
+          npm install --no-audit --no-fund --ignore-scripts puppeteer-core@23.8.0
+          curl -fL --retry 3 https://storage.googleapis.com/mediapipe-assets/portrait.jpg -o /tmp/abl-portrait.jpg
+          ABL_SCREENSHOT="$RUNNER_TEMP/abl-motion-test.png" node smoke.mjs dist /tmp/abl-portrait.jpg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ABL-Motion-Capture-Web
+          path: |
+            motion-capture-web/dist/
+            ${{ runner.temp }}/abl-motion-test.png
+          retention-days: 7

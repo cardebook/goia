@@ -1,0 +1,77 @@
+{
+  "repository": "cardebook/goia",
+  "families": {
+    "sdxl-base": {
+      "repo": "stabilityai/stable-diffusion-xl-base-1.0",
+      "license": "openrail++",
+      "verified_tag": "abl-sdxl-base-462165984030-r2",
+      "manifest_sha256": "f2169cc0d1cea3c72487378eb3cdb68cb5e52acbfcd35ee50e2a7772d34c72b4"
+    },
+    "controlnet-canny": {
+      "repo": "diffusers/controlnet-canny-sdxl-1.0",
+      "license": "openrail++",
+      "verified_tag": "abl-controlnet-canny-eb115a19a10d",
+      "manifest_sha256": "e0645646abb653ebc738054397cedbbcd9d9a21a5e0923ba9d7cc8483b6af9d5"
+    },
+    "controlnet-depth": {
+      "repo": "diffusers/controlnet-depth-sdxl-1.0",
+      "license": "openrail++",
+      "verified_tag": "abl-controlnet-depth-17bb97973f29-r2",
+      "manifest_sha256": "b06ac15ccb030cc6bc6c82ec97952e3c4e9afc68d1e98cf72f56b1c08d4aeb48"
+    },
+    "controlnet-pose": {
+      "repo": "xinsir/controlnet-openpose-sdxl-1.0",
+      "license": "apache-2.0",
+      "verified_tag": "abl-controlnet-pose-23f966cd5cfd-r3",
+      "manifest_sha256": "923b9a32556ec818da1f36df1e84a49803bc09fe4bd94a3f7dcf3beabb4d5c95"
+    },
+    "unirig": {
+      "repo": "VAST-AI/UniRig",
+      "license": "mit",
+      "verified_tag": "abl-unirig-36842e2b5947",
+      "manifest_sha256": "8a59242644c57521e2483439b49a215bc9f008fa7bbe5c97120fc4c93e00501c"
+    },
+    "flux-schnell-gguf": {
+      "repo": "second-state/FLUX.1-schnell-GGUF",
+      "license": "apache-2.0",
+      "verified_tag": "abl-flux-schnell-gguf-8c45a2ba25e2-r2",
+      "manifest_sha256": "11960747e5760eb6d6a9130b9cd20ef77f1abc8e65fbb89b463fa93aa9fd247f"
+    }
+  },
+  "mediapipe": {
+    "tag": "abl-mediapipe-cpu-20261129",
+    "asset": "mediapipe-cpu-models.zip",
+    "sha256": "4f3aa0ef1f9855480300d9ae475280fc2f59aae74dc0288ef47d2cdf6ec4e309",
+    "size": 25412102,
+    "validation": "CPU pose/hand blank image; face 478 landmarks + 52 scores on public portrait, 51 non-neutral channels on repeated-frame video"
+  },
+  "python312": {
+    "tag": "abl-python312-linux-x64-20261124",
+    "asset": "python312-linux-x64.tar.gz",
+    "sha256": "6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461",
+    "size": 68209387,
+    "artifact_id": 15320331393,
+    "workflow_run": 46286248525,
+    "source": "astral-sh/python-build-standalone 20261124"
+  },
+  "portable_media": {
+    "rhubarb": {
+      "tag": "abl-rhubarb-native-linux-1.14.0",
+      "asset": "rhubarb-linux-1.14.0.zip",
+      "sha256": "a9a9074862cff47b2d59b8bf399a678a3b0b74f9452ad6ad94cb292913dd8667",
+      "size": 87225003,
+      "artifact_id": 15320795518,
+      "workflow_run": 46286931777,
+      "source": "DanielSWolf/rhubarb-lip-sync v1.14.0"
+    },
+    "imageforge": {
+      "tag": "abl-imageforge-multicpu-3be2378",
+      "asset": "imageforge-multicpu-linux-x64.zip",
+      "sha256": "01e1c773c1bc2a6276952f6dbd13294e58b7255c659b4a770086934c4e8fad3a",
+      "size": 27322680,
+      "artifact_id": 15320860548,
+      "workflow_run": 46286986935,
+      "source": "leejet/stable-diffusion.cpp master-1043-3be2378"
+    }
+  }
+}
