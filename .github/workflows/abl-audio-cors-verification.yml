@@ -18,7 +18,7 @@ jobs:
           const assert = require("node:assert/strict");
           const http = require("node:http");
           const puppeteer = require("puppeteer-core");
-          const root = "https://raw.githubusercontent.com/cardebook/goia/bd9a535921d9409e883cbdce0f33611f720efeda/audio-browser/models/";
+          const root = "https://raw.githubusercontent.com/cardebook/goia/8ca384237356d8549298239303c29ced125fb91b/audio-browser/models/";
           const models = [
             {name: "tiny2.onnx", bytes: 21373942, sha: "d551858327d8d56704f7e5126e33ae4d71b2c931e98d612b7073ab1836157a04"},
             {name: "tiny5.onnx", bytes: 22410419, sha: "041c6ab997deeec0437f7769b8da78553efaa378408682de249d680f083fec80"}
