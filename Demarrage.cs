@@ -486,7 +486,7 @@ namespace AuBonLivreDemarrage
             }
         }
 
-        private static void SetServiceDelayedFlag(string name, int flag)
+        internal static void SetServiceDelayedFlag(string name, int flag)
         {
             IntPtr manager = OpenSCManager(null, null, 0x0001);
             if (manager == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
@@ -1239,6 +1239,7 @@ namespace AuBonLivreDemarrage
                 }
                 using (ManagementObject testService = Program.OpenService(serviceName))
                     Assert(Convert.ToString(testService["StartMode"]) == "Disabled", "désactivation de service sensible");
+                int delayAfterDisable = Program.ServiceDelayedFlag(serviceName);
                 RunTool("sc.exe", "config " + serviceName + " start= demand");
                 bool serviceConflict = false;
                 try { Program.Restore(id7); } catch (InvalidOperationException) { serviceConflict = true; }
@@ -1246,6 +1247,8 @@ namespace AuBonLivreDemarrage
                 using (ManagementObject changedService = Program.OpenService(serviceName))
                     Assert(Convert.ToString(changedService["StartMode"]) == "Manual", "service modifié conservé");
                 RunTool("sc.exe", "config " + serviceName + " start= disabled");
+                if (Program.ServiceDelayedFlag(serviceName) != delayAfterDisable)
+                    Program.SetServiceDelayedFlag(serviceName, delayAfterDisable);
                 Program.Restore(id7); id7 = null;
                 using (ManagementObject testService = Program.OpenService(serviceName))
                     Assert(Convert.ToString(testService["StartMode"]) == "Auto" && Program.ServiceDelayedFlag(serviceName) == 1,
