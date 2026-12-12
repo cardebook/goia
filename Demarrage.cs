@@ -1125,8 +1125,10 @@ namespace AuBonLivreDemarrage
         {
             string name = "ABL_test_" + Guid.NewGuid().ToString("N");
             string raw = @"C:\Windows\System32\cmd.exe /c echo %TEMP%";
-            string id1 = null, id2 = null, id3 = null, id4 = null, id5 = null, id6 = null, id7 = null;
+            string id1 = null, id2 = null, id3 = null, id4 = null, id5 = null, id6 = null, id7 = null, id8 = null, id9 = null, id10 = null;
             string machineName = name + "_machine";
+            string machine32Name = name + "_machine32";
+            string legacyName = name + "_legacy";
             string taskName = name + "_nova_task";
             string serviceName = name + "_service";
             string commonFolder = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup);
@@ -1134,6 +1136,7 @@ namespace AuBonLivreDemarrage
             string startupFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
             Directory.CreateDirectory(startupFolder);
             string shortcut = Path.Combine(startupFolder, name + ".lnk");
+            string legacyShortcut = Path.Combine(startupFolder, name + "_legacy.lnk");
             try
             {
                 using (MainForm form = new MainForm()) Assert(form.Controls.Count > 0, "création de l’interface");
@@ -1216,6 +1219,11 @@ namespace AuBonLivreDemarrage
                 Assert(Program.IsStartupTask(Convert.ToString(task.Xml)), "déclencheur de connexion détecté");
                 id6 = Program.DisableTask(scheduled);
                 Assert(!Convert.ToBoolean(task.Enabled), "désactivation de tâche sensible");
+                task.Enabled = true;
+                bool taskConflict = false;
+                try { Program.Restore(id6); } catch (InvalidOperationException) { taskConflict = true; }
+                Assert(taskConflict && Convert.ToBoolean(task.Enabled), "refus de restaurer une tâche déjà modifiée");
+                task.Enabled = false;
                 Program.Restore(id6); id6 = null;
                 Assert(Convert.ToBoolean(task.Enabled), "restauration de tâche");
 
@@ -1231,21 +1239,72 @@ namespace AuBonLivreDemarrage
                 }
                 using (ManagementObject testService = Program.OpenService(serviceName))
                     Assert(Convert.ToString(testService["StartMode"]) == "Disabled", "désactivation de service sensible");
+                RunTool("sc.exe", "config " + serviceName + " start= demand");
+                bool serviceConflict = false;
+                try { Program.Restore(id7); } catch (InvalidOperationException) { serviceConflict = true; }
+                Assert(serviceConflict, "refus de restaurer un service déjà modifié");
+                using (ManagementObject changedService = Program.OpenService(serviceName))
+                    Assert(Convert.ToString(changedService["StartMode"]) == "Manual", "service modifié conservé");
+                RunTool("sc.exe", "config " + serviceName + " start= disabled");
                 Program.Restore(id7); id7 = null;
                 using (ManagementObject testService = Program.OpenService(serviceName))
                     Assert(Convert.ToString(testService["StartMode"]) == "Auto" && Program.ServiceDelayedFlag(serviceName) == 1,
                         "restauration du service automatique différé");
+
+                using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32))
+                using (RegistryKey k = root.CreateSubKey(Program.UserRun))
+                    k.SetValue(machine32Name, raw, RegistryValueKind.ExpandString);
+                StartupEntry machine32 = new StartupEntry { Name = machine32Name, ValueName = machine32Name, Detail = raw,
+                    Kind = "Registry", IsUser = false, View = RegistryView.Registry32,
+                    ValueKind = RegistryValueKind.ExpandString, Protected = true };
+                id8 = Program.DisableRegistry(machine32);
+                using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32))
+                using (RegistryKey k = root.OpenSubKey(Program.UserRun))
+                    Assert(!k.GetValueNames().Contains(machine32Name), "désactivation registre 32 bits");
+                Program.Restore(id8); id8 = null;
+                using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32))
+                using (RegistryKey k = root.OpenSubKey(Program.UserRun))
+                    Assert((string)k.GetValue(machine32Name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) == raw,
+                        "restauration registre 32 bits");
+
+                id9 = Guid.NewGuid().ToString("N");
+                using (RegistryKey b = Registry.CurrentUser.CreateSubKey(Program.BackupRoot + "\\" + id9))
+                {
+                    b.SetValue("Kind", "Registry");
+                    b.SetValue("Name", legacyName);
+                    b.SetValue("ValueKind", (int)RegistryValueKind.ExpandString, RegistryValueKind.DWord);
+                    b.SetValue("Raw", raw, RegistryValueKind.ExpandString);
+                }
+                Program.Restore(id9); id9 = null;
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Program.UserRun))
+                    Assert((string)k.GetValue(legacyName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) == raw,
+                        "restauration d'une ancienne sauvegarde registre");
+
+                id10 = Guid.NewGuid().ToString("N");
+                Directory.CreateDirectory(Program.BackupDir);
+                File.WriteAllText(Path.Combine(Program.BackupDir, id10 + ".desactive"), "sauvegarde ancienne");
+                using (RegistryKey b = Registry.CurrentUser.CreateSubKey(Program.BackupRoot + "\\" + id10))
+                {
+                    b.SetValue("Kind", "File");
+                    b.SetValue("Name", Path.GetFileName(legacyShortcut));
+                    b.SetValue("Original", legacyShortcut);
+                }
+                Program.Restore(id10); id10 = null;
+                Assert(File.ReadAllText(legacyShortcut) == "sauvegarde ancienne", "restauration d'une ancienne sauvegarde fichier");
             }
             finally
             {
-                try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Program.UserRun, true)) if (k != null) k.DeleteValue(name, false); } catch { }
+                try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Program.UserRun, true)) if (k != null) { k.DeleteValue(name, false); k.DeleteValue(legacyName, false); } } catch { }
                 try { if (File.Exists(shortcut)) File.Delete(shortcut); } catch { }
+                try { if (File.Exists(legacyShortcut)) File.Delete(legacyShortcut); } catch { }
                 try { if (File.Exists(commonShortcut)) File.Delete(commonShortcut); } catch { }
                 try { using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
                     using (RegistryKey k = root.OpenSubKey(Program.UserRun, true)) if (k != null) k.DeleteValue(machineName, false); } catch { }
+                try { using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32))
+                    using (RegistryKey k = root.OpenSubKey(Program.UserRun, true)) if (k != null) k.DeleteValue(machine32Name, false); } catch { }
                 try { RunTool("schtasks.exe", "/Delete /TN \"" + taskName + "\" /F"); } catch { }
                 try { RunTool("sc.exe", "delete " + serviceName); } catch { }
-                foreach (string id in new string[] { id1, id2, id3, id4, id5, id6, id7 })
+                foreach (string id in new string[] { id1, id2, id3, id4, id5, id6, id7, id8, id9, id10 })
                 {
                     if (id == null) continue;
                     try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Program.BackupRoot, true)) if (k != null) k.DeleteSubKeyTree(id, false); } catch { }
