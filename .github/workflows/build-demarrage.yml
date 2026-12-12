@@ -24,7 +24,15 @@ jobs:
             Get-Content "$env:TEMP\ABL_test_error.txt" -ErrorAction SilentlyContinue
             exit 1
           }
-      - uses: actions/upload-artifact@v4
+      - name: Fournir le programme EXE
+        uses: actions/upload-artifact@v7
+        with:
+          path: Demarrage_Au_Bon_Livre.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+      - name: Fournir aussi une archive ZIP
+        uses: actions/upload-artifact@v4
         with:
           name: Demarrage_Au_Bon_Livre
           path: Demarrage_Au_Bon_Livre.exe
