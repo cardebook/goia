@@ -1,0 +1,32 @@
+name: "Au Bon Livre - Demarrage leger"
+on:
+  push:
+    branches:
+      - build/demarrage-leger-20261212
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler le programme Windows
+        shell: pwsh
+        run: |
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:Demarrage_Au_Bon_Livre.exe /codepage:65001 Demarrage.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Tester sur Windows
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\Demarrage_Au_Bon_Livre.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content "$env:TEMP\ABL_test_error.txt" -ErrorAction SilentlyContinue
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Demarrage_Au_Bon_Livre
+          path: Demarrage_Au_Bon_Livre.exe
+          if-no-files-found: error
+          retention-days: 90
