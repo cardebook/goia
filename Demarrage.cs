@@ -8,6 +8,7 @@ using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -45,7 +46,8 @@ namespace AuBonLivreDemarrage
             string s = (text ?? "").ToLowerInvariant();
             return new string[] { "nova", "ollama", "lm studio", "lmstudio", "gpt4all", "comfyui",
                 "stable diffusion", "stable-diffusion", "open webui", "open-webui",
-                "kobold", "text-generation-webui", "llama.cpp" }.Any(s.Contains);
+                "kobold", "text-generation-webui", "llama.cpp", "llama-server", "llama-cli",
+                "qwen", "lm-studio" }.Any(s.Contains);
         }
 
         internal static bool IsProtected(string text)
@@ -481,7 +483,8 @@ namespace AuBonLivreDemarrage
             return MakeTab("1. Au démarrage", info, startupGrid,
                 Button("Désactiver la sélection", DisableClicked),
                 Button("Actualiser", delegate { RefreshAll(); }),
-                Button("Démarrage Windows", delegate { OpenWindowsStartup(); }));
+                Button("Démarrage Windows", delegate { OpenWindowsStartup(); }),
+                Button("Exporter un rapport", ExportClicked));
         }
         private TabPage MakeProcessTab()
         {
@@ -547,11 +550,11 @@ namespace AuBonLivreDemarrage
                 processGrid.Rows.Clear();
                 foreach (ProcessEntry e in procs.OrderByDescending(x => x.Memory))
                 {
-                    string clue = Program.IsProtected(e.Name + " " + e.Path) ? "Protégé" :
+                    string clue = Program.IsProtected(e.Name + " " + e.Path + " " + e.Command) ? "Protégé" :
                         Program.IsAI(e.Name + " " + e.Path + " " + e.Command) ? "IA possible — à vérifier" : "À examiner";
                     int i = processGrid.Rows.Add(e.Name, String.Format("{0:F0} Mo", e.Memory / 1048576.0), e.Pid.ToString(), clue);
                     processGrid.Rows[i].Tag = e; processGrid.Rows[i].Cells[0].ToolTipText = String.IsNullOrEmpty(e.Command) ? e.Path : e.Command;
-                    if (Program.IsAI(e.Name + " " + e.Path + " " + e.Command) && !Program.IsProtected(e.Name + " " + e.Path))
+                    if (Program.IsAI(e.Name + " " + e.Path + " " + e.Command) && !Program.IsProtected(e.Name + " " + e.Path + " " + e.Command))
                         processGrid.Rows[i].DefaultCellStyle.BackColor = Color.FromArgb(255, 249, 218);
                 }
                 startupGrid.ClearSelection(); processGrid.ClearSelection(); backupGrid.ClearSelection();
@@ -612,7 +615,7 @@ namespace AuBonLivreDemarrage
             ProcessEntry e = Selected<ProcessEntry>(processGrid);
             if (e == null) { MessageBox.Show(this, "Clique d'abord sur un processus."); return; }
             if (e.Pid == Process.GetCurrentProcess().Id || e.StartTicks == 0 || String.IsNullOrEmpty(e.Path) ||
-                Program.IsProtected(e.Name + " " + e.Path))
+                Program.IsProtected(e.Name + " " + e.Path + " " + e.Command))
             {
                 MessageBox.Show(this, "Ce processus est protégé ou son identité ne peut pas être vérifiée. Il ne sera pas arrêté.", "Action bloquée");
                 return;
@@ -634,6 +637,56 @@ namespace AuBonLivreDemarrage
                 RefreshAll(); status.Text = "Arrêt demandé pour : " + e.Name + ".";
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Arrêt impossible", MessageBoxButtons.OK, MessageBoxIcon.Warning); RefreshAll(); }
+        }
+        private static string CleanLine(string value)
+        {
+            return (value ?? "").Replace('\r', ' ').Replace('\n', ' ');
+        }
+        private void ExportClicked(object sender, EventArgs args)
+        {
+            using (SaveFileDialog dialog = new SaveFileDialog())
+            {
+                dialog.Title = "Enregistrer le rapport";
+                dialog.Filter = "Fichier texte (*.txt)|*.txt";
+                dialog.FileName = "Rapport_Demarrage_Au_Bon_Livre.txt";
+                dialog.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    StringBuilder b = new StringBuilder();
+                    b.AppendLine("RAPPORT DÉMARRAGE — AU BON LIVRE");
+                    b.AppendLine("Date : " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+                    b.AppendLine(mem.Text);
+                    b.AppendLine("Analyse locale ; aucune modification automatique.");
+                    b.AppendLine("Les chemins et lignes de commande ne figurent pas dans ce rapport.");
+                    b.AppendLine();
+                    b.AppendLine("APPLICATIONS AU DÉMARRAGE ET SERVICES IA POSSIBLES");
+                    foreach (DataGridViewRow row in startupGrid.Rows)
+                    {
+                        StartupEntry e = row.Tag as StartupEntry;
+                        if (e == null) continue;
+                        b.AppendLine(CleanLine(e.Name) + " | " + CleanLine(e.Source) + " | " +
+                            CleanLine(e.Status) + " | " + (e.Protected ? "Protégé" : e.IsAI ? "IA possible" : "À examiner"));
+                    }
+                    b.AppendLine();
+                    b.AppendLine("PROCESSUS EN COURS (80 PREMIERS PAR MÉMOIRE)");
+                    int count = 0;
+                    foreach (DataGridViewRow row in processGrid.Rows)
+                    {
+                        ProcessEntry e = row.Tag as ProcessEntry;
+                        if (e == null) continue;
+                        b.AppendLine(CleanLine(e.Name) + " | " + String.Format("{0:F0} Mo", e.Memory / 1048576.0) +
+                            " | PID " + e.Pid + " | " + (Program.IsProtected(e.Name + " " + e.Path + " " + e.Command)
+                            ? "Protégé" : Program.IsAI(e.Name + " " + e.Path + " " + e.Command) ? "IA possible" : "À examiner"));
+                        if (++count >= 80) break;
+                    }
+                    b.AppendLine();
+                    b.AppendLine("Limites : tâches planifiées et certaines applications Windows non listées. L'indice IA est à vérifier.");
+                    File.WriteAllText(dialog.FileName, b.ToString(), new UTF8Encoding(true));
+                    MessageBox.Show(this, "Rapport enregistré. Tu peux l'envoyer pour demander quels éléments examiner.", "Rapport prêt");
+                }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Enregistrement impossible", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            }
         }
         private void OpenWindowsStartup()
         {
@@ -664,6 +717,7 @@ namespace AuBonLivreDemarrage
                 Assert(Program.ProcessCommands() != null, "lecture des processus");
                 Assert(Program.IsAI("Ollama serveur"), "repérage IA");
                 Assert(Program.IsAI("nova.exe"), "repérage Nova");
+                Assert(Program.IsAI("llama-server.exe"), "repérage du moteur Nova");
                 Assert(Program.IsProtected(@"C:\Windows\System32\cmd.exe"), "protection Windows");
                 Assert(Program.IsProtected("SecurityHealth"), "protection sécurité");
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Program.UserRun))

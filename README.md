@@ -11,3 +11,5 @@ Petit programme Windows qui montre les entrées de démarrage classiques, les pr
 - Les noms, chemins et lignes de commande nécessaires à la détection sont lus localement ; certaines lignes de commande peuvent être invisibles selon les autorisations. Les sauvegardes sont stockées localement dans le profil Windows et restaurables depuis l'application. Aucun transfert de données n'est effectué.
 
 Pour compiler, voir le workflow Windows dans .github/workflows/. Il lance aussi des tests de désactivation et de restauration sur un profil Windows temporaire.
+
+- Un rapport texte peut être enregistré sur demande pour être partagé. Les chemins et les lignes de commande n'y figurent pas.
