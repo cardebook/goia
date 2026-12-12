@@ -14,12 +14,12 @@ jobs:
       - name: Compiler le programme Windows
         shell: pwsh
         run: |
-          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll /reference:Microsoft.CSharp.dll /out:Demarrage_Au_Bon_Livre.exe /codepage:65001 Demarrage.cs
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll /reference:Microsoft.CSharp.dll /reference:System.Xml.dll /out:Demarrage_Au_Bon_Livre_V2.exe /codepage:65001 Demarrage.cs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Tester sur Windows
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath ".\Demarrage_Au_Bon_Livre.exe" -ArgumentList "--self-test" -Wait -PassThru
+          $p = Start-Process -FilePath ".\Demarrage_Au_Bon_Livre_V2.exe" -ArgumentList "--self-test" -Wait -PassThru
           if ($p.ExitCode -ne 0) {
             Get-Content "$env:TEMP\ABL_test_error.txt" -ErrorAction SilentlyContinue
             exit 1
@@ -27,14 +27,14 @@ jobs:
       - name: Fournir le programme EXE
         uses: actions/upload-artifact@v7
         with:
-          path: Demarrage_Au_Bon_Livre.exe
+          path: Demarrage_Au_Bon_Livre_V2.exe
           archive: false
           if-no-files-found: error
           retention-days: 90
       - name: Fournir aussi une archive ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Demarrage_Au_Bon_Livre
-          path: Demarrage_Au_Bon_Livre.exe
+          name: Demarrage_Au_Bon_Livre_V2
+          path: Demarrage_Au_Bon_Livre_V2.exe
           if-no-files-found: error
           retention-days: 90

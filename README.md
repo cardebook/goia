@@ -1,15 +1,13 @@
-# Démarrage léger — Au Bon Livre
+# Démarrage léger V2 — Au Bon Livre
 
-Petit programme Windows qui montre les entrées de démarrage classiques, les processus et leur mémoire, et permet de désactiver puis de restaurer les entrées de l'utilisateur.
+Programme Windows pour inspecter les éléments au démarrage et ceux qui utilisent de la mémoire, puis modifier uniquement ceux explicitement choisis.
 
-## Périmètre
-
-- L'outil ne désinstalle aucune application. Il agit uniquement sur les entrées de registre Run et sur les raccourcis du dossier Démarrage du compte courant, après confirmation.
-- Les entrées concernant tous les comptes sont affichées en lecture seule. Les services et tâches planifiées correspondant aux noms d'IA repérés sont affichés en lecture seule. D'autres services et tâches, et certaines applications du Microsoft Store, ne sont pas inventoriés.
-- Les entrées qui paraissent relever de Windows, de la sécurité ou de pilotes sont protégées par une liste indicative. L'indice « IA possible » est à vérifier ; il ne signifie pas que l'élément peut toujours être désactivé.
-- L'arrêt d'un processus est une action distincte, après confirmation, et peut fermer du travail non enregistré. Les processus dont l'identité est inaccessible et les éléments protégés sont bloqués.
-- Les noms, chemins et lignes de commande nécessaires à la détection sont lus localement ; certaines lignes de commande peuvent être invisibles selon les autorisations. Les sauvegardes sont stockées localement dans le profil Windows et restaurables depuis l'application. Aucun transfert de données n'est effectué.
-
-Pour compiler, voir le workflow Windows dans .github/workflows/. Il lance aussi des tests de désactivation et de restauration sur un profil Windows temporaire.
-
-- Un rapport texte peut être enregistré sur demande pour être partagé. Les chemins et les lignes de commande n'y figurent pas.
+- Les éléments sensibles sont modifiables après confirmation. Windows peut refuser certains éléments protégés.
+- Les entrées concernant tous les comptes, les services et les tâches planifiées demandent les droits administrateur. Relancer avec le même compte pour préserver l'accès aux sauvegardes.
+- Les entrées classiques du registre Run et les fichiers dans les dossiers Démarrage peuvent être désactivés et restaurés. Les raccourcis et fichiers sont déplacés dans une sauvegarde locale.
+- Les tâches planifiées sélectionnées sont désactivées pour tous leurs déclencheurs. Les services sélectionnés sont désactivés complètement, y compris au lancement manuel, jusqu'à restauration ; un service déjà en cours n'est pas arrêté immédiatement.
+- La restauration refuse de remplacer une entrée ou un fichier existant, ou de modifier une tâche ou un service dont la configuration a changé depuis la sauvegarde. Certains programmes ou protections peuvent modifier ces paramètres ou refuser les changements.
+- Les anciennes sauvegardes de la version 1 sont prises en charge. La sauvegarde reste locale. Certaines applications Windows et certains mécanismes de démarrage ne sont pas inventoriés.
+- Un rapport facultatif peut être enregistré localement ; les chemins et lignes de commande n'y figurent pas.
+- Les modifications s'appliquent uniquement aux éléments sélectionnés et confirmés. Elles ne désinstallent pas le programme. Dans le dossier Démarrage, un fichier exécutable lui-même, s'il y figure, est déplacé avec son contenu.
+- Attention : désactiver des éléments de sécurité, Windows ou des pilotes peut causer un dysfonctionnement ou réduire la protection. Les sauvegardes ne garantissent pas la récupération si Windows ne démarre plus.

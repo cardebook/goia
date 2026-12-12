@@ -8,8 +8,11 @@ using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Windows.Forms;
+using System.Xml;
 using Microsoft.Win32;
 
 namespace AuBonLivreDemarrage
@@ -36,6 +39,17 @@ namespace AuBonLivreDemarrage
                 }
             }
             Application.EnableVisualStyles();
+            if (args.Length >= 2 && args[0] == "--same-user")
+            {
+                string sid = WindowsIdentity.GetCurrent().User.Value;
+                if (!String.Equals(sid, args[1], StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show("Le compte administrateur choisi est différent du compte de départ. " +
+                        "L'outil s'arrête pour conserver les bonnes sauvegardes. Utilise un administrateur sur cette session.",
+                        "Compte différent", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 3;
+                }
+            }
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
             return 0;
@@ -108,8 +122,8 @@ namespace AuBonLivreDemarrage
                 ReadRun(entries, warnings, RegistryHive.LocalMachine, RegistryView.Registry32, "Tous les comptes (32 bits)", false);
             ReadFolder(entries, warnings, Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Mon dossier Démarrage", true);
             ReadFolder(entries, warnings, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), "Démarrage tous comptes", false);
-            ReadAIServices(entries, warnings);
-            ReadAIScheduledTasks(entries, warnings);
+            ReadServices(entries, warnings);
+            ReadScheduledTasks(entries, warnings);
             return entries.OrderByDescending(x => x.IsAI).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
@@ -138,7 +152,7 @@ namespace AuBonLivreDemarrage
                         list.Add(new StartupEntry {
                             Name = String.IsNullOrEmpty(name) ? "(Sans nom)" : name, ValueName = name,
                             Source = source, Detail = command, IsUser = editable, Kind = "Registry",
-                            ValueKind = kind, IsAI = IsAI(name + " " + command),
+                            ValueKind = kind, View = view, IsAI = IsAI(name + " " + command),
                             Protected = IsProtected(name + " " + command), Status = StartupStatus(name, editable)
                         });
                     }
@@ -161,7 +175,8 @@ namespace AuBonLivreDemarrage
                     string name = Path.GetFileNameWithoutExtension(path);
                     list.Add(new StartupEntry {
                         Name = name, Source = source, Detail = path + (String.IsNullOrEmpty(target) ? "" : " → " + target),
-                        IsUser = editable, Kind = "File", Path = path, IsAI = IsAI(name + " " + target),
+                        IsUser = editable, Kind = "File", Path = path, FileSize = new FileInfo(path).Length,
+                        FileTicks = File.GetLastWriteTimeUtc(path).Ticks, IsAI = IsAI(name + " " + target),
                         Protected = IsProtected(name + " " + target),
                         Status = "Présent dans le dossier"
                     });
@@ -170,7 +185,7 @@ namespace AuBonLivreDemarrage
             catch (Exception e) { warnings.Add(source + " : " + e.Message); }
         }
 
-        private static void ReadAIServices(List<StartupEntry> list, List<string> warnings)
+        private static void ReadServices(List<StartupEntry> list, List<string> warnings)
         {
             try
             {
@@ -184,18 +199,19 @@ namespace AuBonLivreDemarrage
                         {
                             try
                             {
-                                string name = Convert.ToString(service["Name"]);
+                                string id = Convert.ToString(service["Name"]);
                                 string display = Convert.ToString(service["DisplayName"]);
                                 string path = Convert.ToString(service["PathName"]);
-                                if (!IsAI(name + " " + display + " " + path)) continue;
                                 string mode = Convert.ToString(service["StartMode"]);
                                 string state = Convert.ToString(service["State"]);
-                                string status = (mode == "Auto" ? "Démarrage automatique" :
+                                bool ai = IsAI(id + " " + display + " " + path);
+                                if (mode != "Auto" && !ai) continue;
+                                string stat = (mode == "Auto" ? "Démarrage automatique" :
                                     mode == "Manual" ? "Démarrage manuel" : mode == "Disabled" ? "Désactivé" : mode)
                                     + " / " + (state == "Running" ? "en cours" : state == "Stopped" ? "arrêté" : state);
-                                list.Add(new StartupEntry { Name = display, Source = "Service IA possible",
-                                    Status = status, Detail = path, Kind = "Service", IsUser = false,
-                                    IsAI = true, Protected = IsProtected(name + " " + display + " " + path) });
+                                list.Add(new StartupEntry { Name = display, Source = "Service Windows",
+                                    Status = stat, Detail = path, ServiceId = id, Mode = mode, Kind = "Service",
+                                    IsUser = false, IsAI = ai, Protected = IsProtected(id + " " + display + " " + path) });
                             }
                             catch { }
                         }
@@ -205,7 +221,7 @@ namespace AuBonLivreDemarrage
             catch { warnings.Add("Impossible d'analyser les services Windows."); }
         }
 
-        private static void ReadAIScheduledTasks(List<StartupEntry> list, List<string> warnings)
+        private static void ReadScheduledTasks(List<StartupEntry> list, List<string> warnings)
         {
             try
             {
@@ -217,6 +233,34 @@ namespace AuBonLivreDemarrage
                 ReadAITaskFolder(root, list, 0);
             }
             catch { warnings.Add("Impossible d'analyser les tâches planifiées."); }
+        }
+
+        private static XmlDocument LoadTaskXml(string xml)
+        {
+            XmlReaderSettings settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+            XmlDocument document = new XmlDocument { XmlResolver = null, PreserveWhitespace = false };
+            using (StringReader reader = new StringReader(xml))
+            using (XmlReader parser = XmlReader.Create(reader, settings)) document.Load(parser);
+            return document;
+        }
+
+        internal static bool IsStartupTask(string xml)
+        {
+            try
+            {
+                XmlDocument doc = LoadTaskXml(xml);
+                return doc.SelectSingleNode("//*[local-name()='Triggers']/*[local-name()='BootTrigger' or local-name()='LogonTrigger']") != null;
+            }
+            catch { return false; }
+        }
+
+        internal static string TaskSignature(string xml)
+        {
+            XmlDocument doc = LoadTaskXml(xml);
+            XmlNode enabled = doc.SelectSingleNode("/*[local-name()='Task']/*[local-name()='Settings']/*[local-name()='Enabled']");
+            if (enabled != null) enabled.ParentNode.RemoveChild(enabled);
+            using (SHA256 h = SHA256.Create())
+                return BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(doc.OuterXml))).Replace("-", "");
         }
 
         internal static void ReadAITaskFolder(dynamic folder, List<StartupEntry> list, int depth)
@@ -231,11 +275,14 @@ namespace AuBonLivreDemarrage
                         string name = Convert.ToString(task.Name);
                         string path = Convert.ToString(task.Path);
                         string xml = Convert.ToString(task.Xml);
-                        if (!IsAI(name + " " + path + " " + xml)) continue;
+                        bool ai = IsAI(name + " " + path + " " + xml);
+                        bool startup = IsStartupTask(xml);
+                        if (!ai && !startup) continue;
                         bool enabled = Convert.ToBoolean(task.Enabled);
-                        list.Add(new StartupEntry { Name = name, Source = "Tâche IA possible",
-                            Status = enabled ? "Activée — déclencheur à vérifier" : "Désactivée",
-                            Detail = path, Kind = "Task", IsUser = false, IsAI = true,
+                        list.Add(new StartupEntry { Name = name, Source = "Tâche planifiée",
+                            Status = enabled ? (startup ? "Activée — démarrage ou connexion" : "Activée — autre déclencheur") : "Désactivée",
+                            Detail = path, Path = path, Kind = "Task", IsUser = false, IsAI = ai,
+                            Signature = TaskSignature(xml),
                             Protected = IsProtected(name + " " + path + " " + xml) });
                     }
                     catch { }
@@ -283,11 +330,34 @@ namespace AuBonLivreDemarrage
             return Object.Equals(a, b);
         }
 
+        internal static RegistryKey RegistryBase(bool user, RegistryView view)
+        {
+            return RegistryKey.OpenBaseKey(user ? RegistryHive.CurrentUser : RegistryHive.LocalMachine,
+                user ? RegistryView.Default : view);
+        }
+
+        private static void DropBackup(string id)
+        {
+            using (RegistryKey p = Registry.CurrentUser.OpenSubKey(BackupRoot, true))
+                if (p != null) p.DeleteSubKeyTree(id, false);
+        }
+
+        private static RegistryKey BeginBackup(string id, string kind, string name, bool admin)
+        {
+            RegistryKey b = Registry.CurrentUser.CreateSubKey(BackupRoot + "\\" + id);
+            if (b == null) throw new InvalidOperationException("Impossible de sauvegarder cet élément.");
+            b.SetValue("Kind", kind, RegistryValueKind.String);
+            b.SetValue("Name", name ?? "", RegistryValueKind.String);
+            b.SetValue("Admin", admin ? 1 : 0, RegistryValueKind.DWord);
+            b.SetValue("When", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), RegistryValueKind.String);
+            return b;
+        }
+
         internal static string DisableRegistry(StartupEntry e)
         {
-            if (e == null || !e.IsUser || e.Kind != "Registry") throw new InvalidOperationException("Entrée non modifiable.");
-            if (IsProtected(e.Name + " " + e.Detail)) throw new InvalidOperationException("Élément protégé.");
-            using (RegistryKey source = Registry.CurrentUser.OpenSubKey(UserRun, true))
+            if (e == null || e.Kind != "Registry") throw new InvalidOperationException("Entrée non modifiable.");
+            using (RegistryKey root = RegistryBase(e.IsUser, e.View))
+            using (RegistryKey source = root.OpenSubKey(UserRun, true))
             {
                 if (source == null) throw new InvalidOperationException("La liste de démarrage n'est plus accessible.");
                 string name = e.ValueName;
@@ -299,48 +369,232 @@ namespace AuBonLivreDemarrage
                     kind != e.ValueKind || !EqualRaw(value, e.Detail))
                     throw new InvalidOperationException("Cette entrée a changé. Actualise la liste.");
                 string id = Guid.NewGuid().ToString("N");
-                using (RegistryKey backup = Registry.CurrentUser.CreateSubKey(BackupRoot + "\\" + id))
+                using (RegistryKey backup = BeginBackup(id, "Registry", name, !e.IsUser))
                 {
-                    if (backup == null) throw new InvalidOperationException("Impossible de sauvegarder l'entrée.");
-                    backup.SetValue("Kind", "Registry", RegistryValueKind.String);
-                    backup.SetValue("Name", name, RegistryValueKind.String);
+                    backup.SetValue("Hive", e.IsUser ? "CurrentUser" : "LocalMachine");
+                    backup.SetValue("View", (int)(e.IsUser ? RegistryView.Default : e.View), RegistryValueKind.DWord);
                     backup.SetValue("ValueKind", (int)kind, RegistryValueKind.DWord);
                     backup.SetValue("Raw", value, kind);
-                    backup.SetValue("When", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), RegistryValueKind.String);
                     backup.Flush();
-                    object saved = backup.GetValue("Raw", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                    if (!EqualRaw(saved, value)) throw new IOException("La sauvegarde n'a pas pu être vérifiée.");
+                    if (!EqualRaw(backup.GetValue("Raw", null, RegistryValueOptions.DoNotExpandEnvironmentNames), value))
+                        throw new IOException("La sauvegarde n'a pas pu être vérifiée.");
                 }
-                source.DeleteValue(name, true);
-                source.Flush();
-                return id;
+                try
+                {
+                    source.DeleteValue(name, true);
+                    source.Flush();
+                    return id;
+                }
+                catch
+                {
+                    try {
+                        if (source.GetValueNames().Any(x => String.Equals(x, name, StringComparison.OrdinalIgnoreCase)) &&
+                            EqualRaw(source.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames), value))
+                            DropBackup(id);
+                    } catch { }
+                    throw;
+                }
             }
+        }
+
+        private static bool IsStartupFolder(string original, bool user)
+        {
+            string folder = Environment.GetFolderPath(user ? Environment.SpecialFolder.Startup : Environment.SpecialFolder.CommonStartup);
+            if (String.IsNullOrEmpty(folder) || String.IsNullOrEmpty(original)) return false;
+            return String.Equals(Path.GetDirectoryName(Path.GetFullPath(original)),
+                Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string FileSignature(string path)
+        {
+            using (SHA256 h = SHA256.Create())
+            using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                return BitConverter.ToString(h.ComputeHash(f)).Replace("-", "");
         }
 
         internal static string DisableFile(StartupEntry e)
         {
-            if (e == null || !e.IsUser || e.Kind != "File") throw new InvalidOperationException("Entrée non modifiable.");
-            string userFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            if (e == null || e.Kind != "File") throw new InvalidOperationException("Entrée non modifiable.");
             string original = Path.GetFullPath(e.Path);
-            if (!String.Equals(Path.GetDirectoryName(original), Path.GetFullPath(userFolder).TrimEnd('\\'),
-                               StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Ce raccourci n'est pas dans ton dossier Démarrage.");
-            if (IsProtected(e.Name + " " + ShortcutTarget(original))) throw new InvalidOperationException("Élément protégé.");
-            if (!File.Exists(original)) throw new FileNotFoundException("Ce raccourci a déjà changé.", original);
+            if (!IsStartupFolder(original, e.IsUser))
+                throw new InvalidOperationException("Ce fichier n'est plus dans le dossier Démarrage indiqué.");
+            FileInfo info = new FileInfo(original);
+            if (!info.Exists) throw new FileNotFoundException("Ce fichier a déjà changé.", original);
+            if (e.FileTicks != 0 && (e.FileTicks != info.LastWriteTimeUtc.Ticks || e.FileSize != info.Length))
+                throw new InvalidOperationException("Ce fichier a changé. Actualise la liste.");
+            string hash = FileSignature(original);
             Directory.CreateDirectory(BackupDir);
             string id = Guid.NewGuid().ToString("N");
             string saved = Path.Combine(BackupDir, id + ".desactive");
-            using (RegistryKey backup = Registry.CurrentUser.CreateSubKey(BackupRoot + "\\" + id))
+            using (RegistryKey backup = BeginBackup(id, "File", Path.GetFileName(original), !e.IsUser))
             {
-                if (backup == null) throw new InvalidOperationException("Impossible de sauvegarder le raccourci.");
-                backup.SetValue("Kind", "File", RegistryValueKind.String);
-                backup.SetValue("Name", Path.GetFileName(original), RegistryValueKind.String);
                 backup.SetValue("Original", original, RegistryValueKind.String);
-                backup.SetValue("When", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), RegistryValueKind.String);
+                backup.SetValue("Scope", e.IsUser ? "User" : "Common", RegistryValueKind.String);
+                backup.SetValue("FileHash", hash, RegistryValueKind.String);
                 backup.Flush();
             }
-            File.Move(original, saved);
-            return id;
+            try { File.Move(original, saved); return id; }
+            catch
+            {
+                try { if (File.Exists(original) && !File.Exists(saved)) DropBackup(id); } catch { }
+                throw;
+            }
+        }
+
+        internal static ManagementObject OpenService(string name)
+        {
+            if (String.IsNullOrEmpty(name) || name.IndexOf('\\') >= 0 || name.IndexOf('/') >= 0)
+                throw new InvalidOperationException("Nom de service invalide.");
+            string escaped = name.Replace("\\", "\\\\").Replace("'", "\\'");
+            ManagementObject service = new ManagementObject(@"root\cimv2:Win32_Service.Name='" + escaped + "'");
+            service.Get();
+            return service;
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr OpenSCManager(string machine, string database, uint access);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr OpenService(IntPtr manager, string name, uint access);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool CloseServiceHandle(IntPtr handle);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryServiceConfig2(IntPtr service, uint level, IntPtr buffer, uint size, out uint needed);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool ChangeServiceConfig2(IntPtr service, uint level, ref int data);
+
+        internal static int ServiceDelayedFlag(string name)
+        {
+            IntPtr manager = OpenSCManager(null, null, 0x0001);
+            if (manager == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            IntPtr svc = IntPtr.Zero;
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                svc = OpenService(manager, name, 0x0001);
+                if (svc == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                buffer = Marshal.AllocHGlobal(4);
+                uint needed;
+                if (!QueryServiceConfig2(svc, 3, buffer, 4, out needed))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                return Marshal.ReadInt32(buffer) != 0 ? 1 : 0;
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+                if (svc != IntPtr.Zero) CloseServiceHandle(svc);
+                CloseServiceHandle(manager);
+            }
+        }
+
+        private static void SetServiceDelayedFlag(string name, int flag)
+        {
+            IntPtr manager = OpenSCManager(null, null, 0x0001);
+            if (manager == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            IntPtr svc = IntPtr.Zero;
+            try
+            {
+                svc = OpenService(manager, name, 0x0002);
+                if (svc == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                if (!ChangeServiceConfig2(svc, 3, ref flag))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            }
+            finally
+            {
+                if (svc != IntPtr.Zero) CloseServiceHandle(svc);
+                CloseServiceHandle(manager);
+            }
+        }
+
+        private static void SetServiceMode(ManagementObject service, string mode)
+        {
+            object result = service.InvokeMethod("ChangeStartMode", new object[] { mode });
+            uint code = Convert.ToUInt32(result);
+            if (code != 0) throw new InvalidOperationException("Windows a refusé la modification du service (code " + code + ").");
+        }
+
+        internal static string DisableService(StartupEntry e)
+        {
+            if (e == null || e.Kind != "Service") throw new InvalidOperationException("Service invalide.");
+            using (ManagementObject service = OpenService(e.ServiceId))
+            {
+                string mode = Convert.ToString(service["StartMode"]);
+                string path = Convert.ToString(service["PathName"]);
+                if ((mode != "Auto" && mode != "Manual") || mode != e.Mode || path != e.Detail)
+                    throw new InvalidOperationException("Le service a changé ou est déjà désactivé. Actualise la liste.");
+                int delayed = ServiceDelayedFlag(e.ServiceId);
+                string id = Guid.NewGuid().ToString("N");
+                using (RegistryKey b = BeginBackup(id, "Service", e.Name, true))
+                {
+                    b.SetValue("ServiceId", e.ServiceId);
+                    b.SetValue("OriginalMode", mode);
+                    b.SetValue("ServicePath", path);
+                    b.SetValue("DelayedBefore", delayed, RegistryValueKind.DWord);
+                    b.SetValue("DelayedAfter", delayed, RegistryValueKind.DWord);
+                    b.Flush();
+                }
+                try
+                {
+                    SetServiceMode(service, "Disabled");
+                    service.Get();
+                    if (Convert.ToString(service["StartMode"]) != "Disabled")
+                        throw new InvalidOperationException("Le changement de mode n'a pas pu être vérifié.");
+                    int after = ServiceDelayedFlag(e.ServiceId);
+                    using (RegistryKey b = Registry.CurrentUser.OpenSubKey(BackupRoot + "\\" + id, true))
+                    { b.SetValue("DelayedAfter", after, RegistryValueKind.DWord); b.Flush(); }
+                    return id;
+                }
+                catch
+                {
+                    try { service.Get(); if (Convert.ToString(service["StartMode"]) == mode) DropBackup(id); } catch { }
+                    throw;
+                }
+            }
+        }
+
+        internal static dynamic OpenTask(string path)
+        {
+            if (String.IsNullOrEmpty(path) || !path.StartsWith("\\") || path.LastIndexOf('\\') < 0)
+                throw new InvalidOperationException("Chemin de tâche invalide.");
+            int cut = path.LastIndexOf('\\');
+            string folderName = cut == 0 ? "\\" : path.Substring(0, cut);
+            string taskName = path.Substring(cut + 1);
+            if (String.IsNullOrEmpty(taskName)) throw new InvalidOperationException("Nom de tâche invalide.");
+            Type type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type == null) throw new InvalidOperationException("Planificateur Windows indisponible.");
+            dynamic scheduler = Activator.CreateInstance(type);
+            scheduler.Connect();
+            dynamic folder = scheduler.GetFolder(folderName);
+            return folder.GetTask(taskName);
+        }
+
+        internal static string DisableTask(StartupEntry e)
+        {
+            if (e == null || e.Kind != "Task") throw new InvalidOperationException("Tâche invalide.");
+            dynamic task = OpenTask(e.Path);
+            if (!Convert.ToBoolean(task.Enabled)) throw new InvalidOperationException("Cette tâche est déjà désactivée.");
+            string signature = TaskSignature(Convert.ToString(task.Xml));
+            if (signature != e.Signature) throw new InvalidOperationException("La tâche a changé. Actualise la liste.");
+            string id = Guid.NewGuid().ToString("N");
+            using (RegistryKey b = BeginBackup(id, "Task", e.Name, true))
+            {
+                b.SetValue("TaskPath", e.Path);
+                b.SetValue("Signature", signature);
+                b.Flush();
+            }
+            try
+            {
+                task.Enabled = false;
+                if (Convert.ToBoolean(task.Enabled))
+                    throw new InvalidOperationException("La désactivation de la tâche n'a pas pu être vérifiée.");
+                if (TaskSignature(Convert.ToString(task.Xml)) != signature)
+                    throw new InvalidOperationException("La tâche a changé pendant l'opération : la sauvegarde est conservée.");
+                return id;
+            }
+            catch
+            {
+                try { if (Convert.ToBoolean(task.Enabled)) DropBackup(id); } catch { }
+                throw;
+            }
         }
 
         internal static List<BackupEntry> GetBackups()
@@ -356,11 +610,15 @@ namespace AuBonLivreDemarrage
                     {
                         if (b == null) continue;
                         string kind = Convert.ToString(b.GetValue("Kind", ""));
-                        if (kind != "Registry" && kind != "File") continue;
+                        if (kind != "Registry" && kind != "File" && kind != "Service" && kind != "Task") continue;
+                        string detail = kind == "Registry" ? "Entrée du démarrage Windows" :
+                            kind == "File" ? Convert.ToString(b.GetValue("Original", "")) :
+                            kind == "Task" ? Convert.ToString(b.GetValue("TaskPath", "")) :
+                            Convert.ToString(b.GetValue("ServiceId", ""));
                         list.Add(new BackupEntry {
                             Id = id, Kind = kind, Name = Convert.ToString(b.GetValue("Name", "(Sans nom)")),
-                            When = Convert.ToString(b.GetValue("When", "")),
-                            Detail = kind == "Registry" ? "Entrée du démarrage de mon compte" : Convert.ToString(b.GetValue("Original", ""))
+                            When = Convert.ToString(b.GetValue("When", "")), Detail = detail,
+                            RequiresAdmin = Convert.ToInt32(b.GetValue("Admin", 0)) == 1
                         });
                     }
                 }
@@ -380,52 +638,107 @@ namespace AuBonLivreDemarrage
                 {
                     if (b == null) throw new InvalidOperationException("Sauvegarde introuvable.");
                     string kind = Convert.ToString(b.GetValue("Kind", ""));
-                    if (kind == "Registry")
-                    {
-                        string name = Convert.ToString(b.GetValue("Name", ""));
-                        object raw = b.GetValue("Raw", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                        int k = Convert.ToInt32(b.GetValue("ValueKind", 0));
-                        if (raw == null || (k != (int)RegistryValueKind.String && k != (int)RegistryValueKind.ExpandString))
-                            throw new InvalidOperationException("Sauvegarde incomplète ; aucune modification effectuée.");
-                        using (RegistryKey source = Registry.CurrentUser.CreateSubKey(UserRun))
-                        {
-                            if (source.GetValueNames().Any(x => String.Equals(x, name, StringComparison.OrdinalIgnoreCase)))
-                                throw new InvalidOperationException("Une entrée de ce nom existe déjà : elle n'a pas été remplacée.");
-                            source.SetValue(name, raw, (RegistryValueKind)k);
-                            source.Flush();
-                            if (!EqualRaw(source.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames), raw))
-                                throw new IOException("La restauration n'a pas pu être vérifiée.");
-                        }
-                    }
-                    else if (kind == "File")
-                    {
-                        string original = Convert.ToString(b.GetValue("Original", ""));
-                        string userFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
-                        if (String.IsNullOrEmpty(original) || !String.Equals(Path.GetDirectoryName(Path.GetFullPath(original)),
-                            Path.GetFullPath(userFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException("Emplacement de sauvegarde invalide.");
-                        string saved = Path.Combine(BackupDir, id + ".desactive");
-                        if (File.Exists(original)) throw new InvalidOperationException("Un fichier de ce nom existe déjà : il n'a pas été remplacé.");
-                        if (!File.Exists(saved)) throw new InvalidOperationException("Le raccourci sauvegardé est introuvable.");
-                        File.Move(saved, original);
-                    }
+                    if (kind == "Registry") RestoreRegistry(b);
+                    else if (kind == "File") RestoreFile(id, b);
+                    else if (kind == "Task") RestoreTask(b);
+                    else if (kind == "Service") RestoreService(b);
                     else throw new InvalidOperationException("Type de sauvegarde inconnu.");
                 }
                 parent.DeleteSubKeyTree(id);
                 parent.Flush();
             }
         }
+
+        private static void RestoreRegistry(RegistryKey b)
+        {
+            string name = Convert.ToString(b.GetValue("Name", ""));
+            object raw = b.GetValue("Raw", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            int k = Convert.ToInt32(b.GetValue("ValueKind", 0));
+            string hive = Convert.ToString(b.GetValue("Hive", "CurrentUser"));
+            int viewValue = Convert.ToInt32(b.GetValue("View", (int)RegistryView.Default));
+            if (hive != "CurrentUser" && hive != "LocalMachine") throw new InvalidOperationException("Emplacement de sauvegarde invalide.");
+            if (viewValue != (int)RegistryView.Default && viewValue != (int)RegistryView.Registry32 && viewValue != (int)RegistryView.Registry64)
+                throw new InvalidOperationException("Vue du registre invalide.");
+            if (raw == null || (k != (int)RegistryValueKind.String && k != (int)RegistryValueKind.ExpandString))
+                throw new InvalidOperationException("Sauvegarde incomplète ; aucune modification effectuée.");
+            using (RegistryKey root = RegistryBase(hive == "CurrentUser", (RegistryView)viewValue))
+            using (RegistryKey source = root.CreateSubKey(UserRun))
+            {
+                if (source.GetValueNames().Any(x => String.Equals(x, name, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("Une entrée de ce nom existe déjà : elle n'a pas été remplacée.");
+                source.SetValue(name, raw, (RegistryValueKind)k);
+                source.Flush();
+                if (!EqualRaw(source.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames), raw))
+                    throw new IOException("La restauration n'a pas pu être vérifiée.");
+            }
+        }
+
+        private static void RestoreFile(string id, RegistryKey b)
+        {
+            string original = Convert.ToString(b.GetValue("Original", ""));
+            string scope = Convert.ToString(b.GetValue("Scope", "User"));
+            if ((scope != "User" && scope != "Common") || !IsStartupFolder(original, scope == "User"))
+                throw new InvalidOperationException("Emplacement de sauvegarde invalide.");
+            string saved = Path.Combine(BackupDir, id + ".desactive");
+            if (File.Exists(original)) throw new InvalidOperationException("Un fichier de ce nom existe déjà : il n'a pas été remplacé.");
+            if (!File.Exists(saved)) throw new InvalidOperationException("Le fichier sauvegardé est introuvable.");
+            string hash = Convert.ToString(b.GetValue("FileHash", ""));
+            if (!String.IsNullOrEmpty(hash) && FileSignature(saved) != hash)
+                throw new InvalidOperationException("La copie sauvegardée a changé ; restauration annulée.");
+            File.Move(saved, original);
+        }
+
+        private static void RestoreTask(RegistryKey b)
+        {
+            string path = Convert.ToString(b.GetValue("TaskPath", ""));
+            string signature = Convert.ToString(b.GetValue("Signature", ""));
+            if (String.IsNullOrEmpty(signature)) throw new InvalidOperationException("Sauvegarde de tâche incomplète.");
+            dynamic task = OpenTask(path);
+            if (Convert.ToBoolean(task.Enabled)) throw new InvalidOperationException("La tâche est déjà activée : aucune modification.");
+            if (TaskSignature(Convert.ToString(task.Xml)) != signature)
+                throw new InvalidOperationException("La tâche a changé depuis sa désactivation : elle n'a pas été modifiée.");
+            task.Enabled = true;
+            if (!Convert.ToBoolean(task.Enabled) || TaskSignature(Convert.ToString(task.Xml)) != signature)
+                throw new InvalidOperationException("La restauration de la tâche n'a pas pu être vérifiée.");
+        }
+
+        private static void RestoreService(RegistryKey b)
+        {
+            string name = Convert.ToString(b.GetValue("ServiceId", ""));
+            string originalMode = Convert.ToString(b.GetValue("OriginalMode", ""));
+            string savedPath = Convert.ToString(b.GetValue("ServicePath", ""));
+            int before = Convert.ToInt32(b.GetValue("DelayedBefore", -1));
+            int after = Convert.ToInt32(b.GetValue("DelayedAfter", -1));
+            if ((originalMode != "Auto" && originalMode != "Manual") || before < 0 || after < 0)
+                throw new InvalidOperationException("Sauvegarde du service incomplète.");
+            using (ManagementObject service = OpenService(name))
+            {
+                if (Convert.ToString(service["StartMode"]) != "Disabled" || Convert.ToString(service["PathName"]) != savedPath ||
+                    ServiceDelayedFlag(name) != after)
+                    throw new InvalidOperationException("Le service a changé depuis sa désactivation : il n'a pas été modifié.");
+                SetServiceMode(service, originalMode == "Auto" ? "Automatic" : "Manual");
+                service.Get();
+                if (Convert.ToString(service["StartMode"]) != originalMode)
+                    throw new InvalidOperationException("La restauration du service n'a pas pu être vérifiée.");
+                if (ServiceDelayedFlag(name) != before) SetServiceDelayedFlag(name, before);
+                if (ServiceDelayedFlag(name) != before)
+                    throw new InvalidOperationException("Le délai de démarrage du service n'a pas pu être restauré.");
+            }
+        }
     }
 
     internal sealed class StartupEntry
     {
-        public string Name, ValueName, Source, Detail, Status, Kind, Path;
+        public string Name, ValueName, Source, Detail, Status, Kind, Path, ServiceId, Mode, Signature;
         public bool IsAI, IsUser, Protected;
+        public long FileSize, FileTicks;
         public RegistryValueKind ValueKind;
+        public RegistryView View;
     }
     internal sealed class BackupEntry
     {
         public string Id, Kind, Name, When, Detail;
+        public bool RequiresAdmin;
     }
     internal sealed class ProcessEntry
     {
@@ -452,7 +765,7 @@ namespace AuBonLivreDemarrage
 
         public MainForm()
         {
-            Text = "Au Bon Livre — Démarrage léger";
+            Text = "Au Bon Livre — Démarrage léger V2";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1080, 740);
             MinimumSize = new Size(850, 600);
@@ -524,7 +837,7 @@ namespace AuBonLivreDemarrage
         private TabPage MakeStartupTab()
         {
             string info = "Sélectionne une ligne puis désactive-la si tu n'en as pas besoin au démarrage. « IA possible » est un indice à vérifier, pas une certitude.\n" +
-                "Ton démarrage classique est modifiable. Services et tâches IA possibles : lecture seule. Certaines applis Windows ne sont pas listées.";
+                "Choisis une ligne, y compris sensible. Les services et tâches peuvent concerner tous les comptes. Certaines applis Windows ne sont pas listées.";
             return MakeTab("1. Au démarrage", info, startupGrid,
                 Button("Désactiver la sélection", DisableClicked),
                 Button("Actualiser", delegate { RefreshAll(); }),
@@ -566,10 +879,11 @@ namespace AuBonLivreDemarrage
                 startupGrid.Rows.Clear();
                 foreach (StartupEntry e in Program.GetStartup(warnings))
                 {
-                    string clue = e.Protected ? "Protégé" : e.IsAI ? "IA possible — à vérifier" : e.IsUser ? "À examiner" : "Voir dans Windows";
+                    string clue = e.Protected ? "Sensible — vérifie avant" : e.IsAI ? "IA possible — à vérifier" : !e.IsUser ? "Tous comptes / admin" : "À examiner";
                     int i = startupGrid.Rows.Add(e.Name, e.Source, e.Status, clue);
                     startupGrid.Rows[i].Tag = e;
-                    if (e.IsAI && !e.Protected) startupGrid.Rows[i].DefaultCellStyle.BackColor = Color.FromArgb(255, 249, 218);
+                    if (e.Protected) startupGrid.Rows[i].DefaultCellStyle.BackColor = Color.FromArgb(255, 234, 230);
+                    else if (e.IsAI) startupGrid.Rows[i].DefaultCellStyle.BackColor = Color.FromArgb(255, 249, 218);
                     startupGrid.Rows[i].Cells[0].ToolTipText = e.Detail;
                 }
                 backupGrid.Rows.Clear();
@@ -616,43 +930,75 @@ namespace AuBonLivreDemarrage
             if (grid.SelectedRows.Count != 1) return null;
             return grid.SelectedRows[0].Tag as T;
         }
+        private bool RequireAdmin(bool required)
+        {
+            if (!required) return true;
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            {
+                if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return true;
+                string msg = "Cette action concerne Windows ou tous les comptes et demande les droits administrateur.\n\n" +
+                    "L'outil doit se rouvrir en administrateur. Confirme la demande de Windows, puis sélectionne à nouveau l'élément.";
+                if (MessageBox.Show(this, msg, "Autorisation administrateur", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+                try
+                {
+                    string sid = identity.User.Value;
+                    ProcessStartInfo start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--same-user \"" + sid + "\"");
+                    start.Verb = "runas";
+                    start.UseShellExecute = true;
+                    Process started = Process.Start(start);
+                    if (started == null) throw new InvalidOperationException("Windows n'a pas rouvert le programme.");
+                    Close();
+                }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Ouverture administrateur annulée ou impossible"); }
+                return false;
+            }
+        }
+
         private void DisableClicked(object sender, EventArgs args)
         {
             StartupEntry e = Selected<StartupEntry>(startupGrid);
-            if (e == null) { MessageBox.Show(this, "Clique d'abord sur l'application à désactiver."); return; }
-            if (!e.IsUser)
-            {
-                MessageBox.Show(this, "Cette entrée est affichée pour information. Elle ne peut pas être modifiée par ce programme. Pour une tâche, utilise le bouton Tâches Windows. Tu peux aussi me demander conseil avant de modifier quoi que ce soit.", "Lecture seule");
-                return;
-            }
-            if (e.Protected)
-            {
-                MessageBox.Show(this, "Cet élément est protégé par précaution. Il ne sera pas modifié.", "Élément protégé");
-                return;
-            }
-            if (e.Status == "Désactivé dans Windows")
-            {
-                MessageBox.Show(this, "Windows a déjà désactivé cet élément au démarrage.", "Déjà désactivé");
-                return;
-            }
-            string message = "Désactiver « " + e.Name + " » au démarrage de TON compte ?\n\n" +
-                "Le logiciel reste installé et tu pourras le relancer toi-même. Tu pourras aussi le remettre via l'onglet Restaurer.\n\n" +
-                "Emplacement : " + e.Source + "\nCommande / fichier : " + e.Detail;
-            if (MessageBox.Show(this, message, "Confirmer la désactivation", MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (e == null) { MessageBox.Show(this, "Clique d'abord sur l'élément à désactiver."); return; }
+            if (e.Kind == "Task" && e.Status == "Désactivée")
+            { MessageBox.Show(this, "Cette tâche est déjà désactivée."); return; }
+            if (e.Kind == "Service" && e.Mode == "Disabled")
+            { MessageBox.Show(this, "Ce service est déjà désactivé."); return; }
+            if (!RequireAdmin(!e.IsUser)) return;
+
+            string consequence = e.Kind == "Service" ?
+                "Le service sera désactivé pour tous les comptes. Il ne pourra plus se lancer, même à la demande, avant restauration. S'il fonctionne déjà, il ne sera pas arrêté maintenant." :
+                e.Kind == "Task" ? "La tâche sera désactivée pour tous ses déclencheurs, pas seulement au démarrage." :
+                e.Kind == "File" ? "Le fichier sera déplacé hors du dossier Démarrage. Si c'est un programme plutôt qu'un raccourci, son emplacement changera jusqu'à restauration." :
+                "Son entrée sera retirée du démarrage " + (e.IsUser ? "de ton compte." : "de tous les comptes.");
+            string sensitive = e.Protected ?
+                "\n\nATTENTION : cet élément peut concerner Windows, un pilote ou la sécurité. Le désactiver peut gêner le PC ou réduire sa protection." : "";
+            string prior = e.Status == "Désactivé dans Windows" ?
+                "\n\nWindows le signale déjà désactivé. Son état Windows actuel sera conservé si tu le restaures." : "";
+            string message = "Désactiver « " + e.Name + " » ?\n\n" + consequence + sensitive + prior +
+                "\n\nUne sauvegarde sera conservée dans l'onglet Restaurer. Certains éléments peuvent être protégés par Windows et refuser le changement." +
+                "\n\nOrigine : " + e.Source + "\nCommande / chemin : " + e.Detail;
+            if (MessageBox.Show(this, message, e.Protected ? "Confirmer — élément sensible" : "Confirmer la désactivation",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             try
             {
-                if (e.Kind == "Registry") Program.DisableRegistry(e); else Program.DisableFile(e);
-                RefreshAll(); status.Text = "Désactivé au démarrage : " + e.Name + ". Tu peux le restaurer.";
+                if (e.Kind == "Registry") Program.DisableRegistry(e);
+                else if (e.Kind == "File") Program.DisableFile(e);
+                else if (e.Kind == "Service") Program.DisableService(e);
+                else if (e.Kind == "Task") Program.DisableTask(e);
+                else throw new InvalidOperationException("Type d'élément inconnu.");
+                RefreshAll(); status.Text = "Désactivé : " + e.Name + ". Une sauvegarde figure dans Restaurer.";
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Impossible de désactiver", MessageBoxButtons.OK, MessageBoxIcon.Warning); RefreshAll(); }
         }
+
         private void RestoreClicked(object sender, EventArgs args)
         {
             BackupEntry e = Selected<BackupEntry>(backupGrid);
             if (e == null) { MessageBox.Show(this, "Clique d'abord sur l'élément à restaurer."); return; }
-            if (MessageBox.Show(this, "Remettre « " + e.Name + " » au démarrage de ton compte ?", "Confirmer la restauration",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (!RequireAdmin(e.RequiresAdmin)) return;
+            if (MessageBox.Show(this, "Restaurer « " + e.Name + " » à son état précédent ?",
+                "Confirmer la restauration", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             try { Program.Restore(e.Id); RefreshAll(); status.Text = "Restauré : " + e.Name + "."; }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Restauration impossible", MessageBoxButtons.OK, MessageBoxIcon.Warning); RefreshAll(); }
         }
@@ -663,7 +1009,7 @@ namespace AuBonLivreDemarrage
             if (e.Pid == Process.GetCurrentProcess().Id || e.StartTicks == 0 || String.IsNullOrEmpty(e.Path) ||
                 Program.IsProtected(e.Name + " " + e.Path + " " + e.Command))
             {
-                MessageBox.Show(this, "Ce processus est protégé ou son identité ne peut pas être vérifiée. Il ne sera pas arrêté.", "Action bloquée");
+                MessageBox.Show(this, "L’arrêt immédiat de ce processus sensible est bloqué ou son identité ne peut pas être vérifiée. Pour modifier son démarrage, utilise l’onglet Au démarrage.", "Action bloquée");
                 return;
             }
             string message = "Arrêter maintenant « " + e.Name + " » (PID " + e.Pid + ") ?\n\n" +
@@ -706,13 +1052,13 @@ namespace AuBonLivreDemarrage
                     b.AppendLine("Analyse locale ; aucune modification automatique.");
                     b.AppendLine("Les chemins et lignes de commande ne figurent pas dans ce rapport.");
                     b.AppendLine();
-                    b.AppendLine("APPLICATIONS AU DÉMARRAGE ET SERVICES / TÂCHES IA POSSIBLES");
+                    b.AppendLine("APPLICATIONS AU DÉMARRAGE, SERVICES ET TÂCHES");
                     foreach (DataGridViewRow row in startupGrid.Rows)
                     {
                         StartupEntry e = row.Tag as StartupEntry;
                         if (e == null) continue;
                         b.AppendLine(CleanLine(e.Name) + " | " + CleanLine(e.Source) + " | " +
-                            CleanLine(e.Status) + " | " + (e.Protected ? "Protégé" : e.IsAI ? "IA possible" : "À examiner"));
+                            CleanLine(e.Status) + " | " + (e.Protected ? "Sensible — vérification recommandée" : e.IsAI ? "IA possible" : "À examiner"));
                     }
                     b.AppendLine();
                     b.AppendLine("PROCESSUS EN COURS (80 PREMIERS PAR MÉMOIRE)");
@@ -727,7 +1073,7 @@ namespace AuBonLivreDemarrage
                         if (++count >= 80) break;
                     }
                     b.AppendLine();
-                    b.AppendLine("Limites : seules les tâches et services correspondant aux noms d'IA recherchés sont listés. Certaines applications Windows sont absentes. L'indice IA est à vérifier.");
+                    b.AppendLine("Limites : tâches au démarrage ou à la connexion, ainsi que les tâches et services correspondant aux noms d'IA recherchés. Certaines applications Windows sont absentes. L'indice IA est à vérifier.");
                     File.WriteAllText(dialog.FileName, b.ToString(), new UTF8Encoding(true));
                     MessageBox.Show(this, "Rapport enregistré. Tu peux l'envoyer pour demander quels éléments examiner.", "Rapport prêt");
                 }
@@ -762,11 +1108,29 @@ namespace AuBonLivreDemarrage
     internal static class SelfTest
     {
         private static void Assert(bool value, string message) { if (!value) throw new Exception("Test échoué : " + message); }
+        private static void RunTool(string program, string arguments)
+        {
+            ProcessStartInfo p = new ProcessStartInfo(program, arguments) {
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+            };
+            using (Process process = Process.Start(p))
+            {
+                string output = process.StandardOutput.ReadToEnd();
+                string errors = process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0) throw new Exception(program + " : " + output + " " + errors);
+            }
+        }
         public static void Run()
         {
             string name = "ABL_test_" + Guid.NewGuid().ToString("N");
-            string raw = @"%TEMP%\fictif_AuBonLivre.exe";
-            string id1 = null, id2 = null, id3 = null;
+            string raw = @"C:\Windows\System32\cmd.exe /c echo %TEMP%";
+            string id1 = null, id2 = null, id3 = null, id4 = null, id5 = null, id6 = null, id7 = null;
+            string machineName = name + "_machine";
+            string taskName = name + "_nova_task";
+            string serviceName = name + "_service";
+            string commonFolder = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup);
+            string commonShortcut = Path.Combine(commonFolder, name + "_common.lnk");
             string startupFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
             Directory.CreateDirectory(startupFolder);
             string shortcut = Path.Combine(startupFolder, name + ".lnk");
@@ -785,7 +1149,7 @@ namespace AuBonLivreDemarrage
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Program.UserRun))
                     k.SetValue(name, raw, RegistryValueKind.ExpandString);
                 StartupEntry e = new StartupEntry { Name = name, ValueName = name, Detail = raw, Kind = "Registry",
-                    IsUser = true, ValueKind = RegistryValueKind.ExpandString };
+                    IsUser = true, ValueKind = RegistryValueKind.ExpandString, Protected = true };
                 List<string> warnings = new List<string>();
                 Assert(Program.GetStartup(warnings).Any(x => x.Kind == "Registry" && x.ValueName == name), "analyse du démarrage");
                 id1 = Program.DisableRegistry(e);
@@ -816,12 +1180,72 @@ namespace AuBonLivreDemarrage
                 Assert(!File.Exists(shortcut), "désactivation du fichier");
                 Program.Restore(id3); id3 = null;
                 Assert(File.ReadAllText(shortcut) == "test réversible", "raccourci restauré");
+
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                    Assert(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), "tests administrateur");
+
+                using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey k = root.CreateSubKey(Program.UserRun))
+                    k.SetValue(machineName, raw, RegistryValueKind.ExpandString);
+                StartupEntry machine = new StartupEntry { Name = machineName, ValueName = machineName, Detail = raw,
+                    Kind = "Registry", IsUser = false, View = RegistryView.Registry64,
+                    ValueKind = RegistryValueKind.ExpandString, Protected = true };
+                id4 = Program.DisableRegistry(machine);
+                using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey k = root.OpenSubKey(Program.UserRun))
+                    Assert(!k.GetValueNames().Contains(machineName), "désactivation registre tous comptes");
+                Assert(Program.GetBackups().Any(x => x.Id == id4 && x.RequiresAdmin), "sauvegarde administrateur");
+                Program.Restore(id4); id4 = null;
+                using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey k = root.OpenSubKey(Program.UserRun))
+                    Assert((string)k.GetValue(machineName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) == raw,
+                        "restauration registre tous comptes");
+
+                Directory.CreateDirectory(commonFolder);
+                File.WriteAllText(commonShortcut, "commun et réversible");
+                StartupEntry common = new StartupEntry { Name = name, Path = commonShortcut, Kind = "File", IsUser = false, Protected = true };
+                id5 = Program.DisableFile(common);
+                Assert(!File.Exists(commonShortcut), "désactivation dossier commun");
+                Program.Restore(id5); id5 = null;
+                Assert(File.ReadAllText(commonShortcut) == "commun et réversible", "restauration dossier commun");
+
+                RunTool("schtasks.exe", "/Create /TN \"" + taskName + "\" /SC ONLOGON /RU SYSTEM /TR \"C:\\Windows\\System32\\cmd.exe /c exit 0\" /F");
+                dynamic task = Program.OpenTask("\\" + taskName);
+                StartupEntry scheduled = new StartupEntry { Name = taskName, Kind = "Task", IsUser = false,
+                    Path = "\\" + taskName, Protected = true, Signature = Program.TaskSignature(Convert.ToString(task.Xml)) };
+                Assert(Program.IsStartupTask(Convert.ToString(task.Xml)), "déclencheur de connexion détecté");
+                id6 = Program.DisableTask(scheduled);
+                Assert(!Convert.ToBoolean(task.Enabled), "désactivation de tâche sensible");
+                Program.Restore(id6); id6 = null;
+                Assert(Convert.ToBoolean(task.Enabled), "restauration de tâche");
+
+                RunTool("sc.exe", "create " + serviceName + " binPath= C:\\Windows\\System32\\cmd.exe start= auto");
+                RunTool("sc.exe", "config " + serviceName + " start= delayed-auto");
+                using (ManagementObject testService = Program.OpenService(serviceName))
+                {
+                    Assert(Program.ServiceDelayedFlag(serviceName) == 1, "configuration de départ différée");
+                    StartupEntry service = new StartupEntry { Name = serviceName, ServiceId = serviceName, Kind = "Service",
+                        Detail = Convert.ToString(testService["PathName"]), Mode = Convert.ToString(testService["StartMode"]),
+                        IsUser = false, Protected = true };
+                    id7 = Program.DisableService(service);
+                }
+                using (ManagementObject testService = Program.OpenService(serviceName))
+                    Assert(Convert.ToString(testService["StartMode"]) == "Disabled", "désactivation de service sensible");
+                Program.Restore(id7); id7 = null;
+                using (ManagementObject testService = Program.OpenService(serviceName))
+                    Assert(Convert.ToString(testService["StartMode"]) == "Auto" && Program.ServiceDelayedFlag(serviceName) == 1,
+                        "restauration du service automatique différé");
             }
             finally
             {
                 try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Program.UserRun, true)) if (k != null) k.DeleteValue(name, false); } catch { }
                 try { if (File.Exists(shortcut)) File.Delete(shortcut); } catch { }
-                foreach (string id in new string[] { id1, id2, id3 })
+                try { if (File.Exists(commonShortcut)) File.Delete(commonShortcut); } catch { }
+                try { using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                    using (RegistryKey k = root.OpenSubKey(Program.UserRun, true)) if (k != null) k.DeleteValue(machineName, false); } catch { }
+                try { RunTool("schtasks.exe", "/Delete /TN \"" + taskName + "\" /F"); } catch { }
+                try { RunTool("sc.exe", "delete " + serviceName); } catch { }
+                foreach (string id in new string[] { id1, id2, id3, id4, id5, id6, id7 })
                 {
                     if (id == null) continue;
                     try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Program.BackupRoot, true)) if (k != null) k.DeleteSubKeyTree(id, false); } catch { }
