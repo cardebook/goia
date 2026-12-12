@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security;
@@ -105,6 +106,7 @@ namespace AuBonLivreDemarrage
                 ReadRun(entries, warnings, RegistryHive.LocalMachine, RegistryView.Registry32, "Tous les comptes (32 bits)", false);
             ReadFolder(entries, warnings, Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Mon dossier Démarrage", true);
             ReadFolder(entries, warnings, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), "Démarrage tous comptes", false);
+            ReadAIServices(entries, warnings);
             return entries.OrderByDescending(x => x.IsAI).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
@@ -163,6 +165,69 @@ namespace AuBonLivreDemarrage
                 }
             }
             catch (Exception e) { warnings.Add(source + " : " + e.Message); }
+        }
+
+        private static void ReadAIServices(List<StartupEntry> list, List<string> warnings)
+        {
+            try
+            {
+                using (ManagementObjectSearcher search = new ManagementObjectSearcher(
+                    "SELECT Name, DisplayName, State, StartMode, PathName FROM Win32_Service"))
+                using (ManagementObjectCollection results = search.Get())
+                {
+                    foreach (ManagementObject service in results)
+                    {
+                        using (service)
+                        {
+                            try
+                            {
+                                string name = Convert.ToString(service["Name"]);
+                                string display = Convert.ToString(service["DisplayName"]);
+                                string path = Convert.ToString(service["PathName"]);
+                                if (!IsAI(name + " " + display + " " + path)) continue;
+                                string mode = Convert.ToString(service["StartMode"]);
+                                string state = Convert.ToString(service["State"]);
+                                string status = (mode == "Auto" ? "Démarrage automatique" :
+                                    mode == "Manual" ? "Démarrage manuel" : mode == "Disabled" ? "Désactivé" : mode)
+                                    + " / " + (state == "Running" ? "en cours" : state == "Stopped" ? "arrêté" : state);
+                                list.Add(new StartupEntry { Name = display, Source = "Service IA possible",
+                                    Status = status, Detail = path, Kind = "Service", IsUser = false,
+                                    IsAI = true, Protected = IsProtected(name + " " + display + " " + path) });
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { warnings.Add("Impossible d'analyser les services Windows."); }
+        }
+
+        internal static Dictionary<int, string> ProcessCommands()
+        {
+            Dictionary<int, string> commands = new Dictionary<int, string>();
+            try
+            {
+                using (ManagementObjectSearcher search = new ManagementObjectSearcher(
+                    "SELECT ProcessId, CommandLine FROM Win32_Process"))
+                using (ManagementObjectCollection results = search.Get())
+                {
+                    foreach (ManagementObject process in results)
+                    {
+                        using (process)
+                        {
+                            try
+                            {
+                                int id = Convert.ToInt32(process["ProcessId"]);
+                                string command = Convert.ToString(process["CommandLine"]);
+                                if (!String.IsNullOrEmpty(command)) commands[id] = command;
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return commands;
         }
 
         private static bool EqualRaw(object a, object b)
@@ -318,7 +383,7 @@ namespace AuBonLivreDemarrage
     internal sealed class ProcessEntry
     {
         public int Pid;
-        public string Name, Path;
+        public string Name, Path, Command;
         public long StartTicks, Memory;
     }
 
@@ -412,7 +477,7 @@ namespace AuBonLivreDemarrage
         private TabPage MakeStartupTab()
         {
             string info = "Sélectionne une ligne puis désactive-la si tu n'en as pas besoin au démarrage. « IA possible » est un indice à vérifier, pas une certitude.\n" +
-                "L'outil gère ton démarrage classique. Services, tâches planifiées et applications Windows peuvent ne pas figurer ici.";
+                "Ton démarrage classique est modifiable. Services IA possibles : lecture seule. Les tâches planifiées et certaines applis Windows ne sont pas listées.";
             return MakeTab("1. Au démarrage", info, startupGrid,
                 Button("Désactiver la sélection", DisableClicked),
                 Button("Actualiser", delegate { RefreshAll(); }),
@@ -465,6 +530,7 @@ namespace AuBonLivreDemarrage
                     backupGrid.Rows[i].Tag = b;
                 }
                 List<ProcessEntry> procs = new List<ProcessEntry>();
+                Dictionary<int, string> commands = Program.ProcessCommands();
                 foreach (Process p in Process.GetProcesses())
                 {
                     try
@@ -472,6 +538,7 @@ namespace AuBonLivreDemarrage
                         ProcessEntry e = new ProcessEntry { Pid = p.Id, Name = p.ProcessName, Memory = p.WorkingSet64 };
                         try { e.StartTicks = p.StartTime.ToUniversalTime().Ticks; } catch { e.StartTicks = 0; }
                         try { e.Path = p.MainModule.FileName; } catch { e.Path = ""; }
+                        string command; e.Command = commands.TryGetValue(e.Pid, out command) ? command : "";
                         procs.Add(e);
                     }
                     catch { }
@@ -481,10 +548,10 @@ namespace AuBonLivreDemarrage
                 foreach (ProcessEntry e in procs.OrderByDescending(x => x.Memory))
                 {
                     string clue = Program.IsProtected(e.Name + " " + e.Path) ? "Protégé" :
-                        Program.IsAI(e.Name + " " + e.Path) ? "IA possible — à vérifier" : "À examiner";
+                        Program.IsAI(e.Name + " " + e.Path + " " + e.Command) ? "IA possible — à vérifier" : "À examiner";
                     int i = processGrid.Rows.Add(e.Name, String.Format("{0:F0} Mo", e.Memory / 1048576.0), e.Pid.ToString(), clue);
-                    processGrid.Rows[i].Tag = e; processGrid.Rows[i].Cells[0].ToolTipText = e.Path;
-                    if (Program.IsAI(e.Name + " " + e.Path) && !Program.IsProtected(e.Name + " " + e.Path))
+                    processGrid.Rows[i].Tag = e; processGrid.Rows[i].Cells[0].ToolTipText = String.IsNullOrEmpty(e.Command) ? e.Path : e.Command;
+                    if (Program.IsAI(e.Name + " " + e.Path + " " + e.Command) && !Program.IsProtected(e.Name + " " + e.Path))
                         processGrid.Rows[i].DefaultCellStyle.BackColor = Color.FromArgb(255, 249, 218);
                 }
                 startupGrid.ClearSelection(); processGrid.ClearSelection(); backupGrid.ClearSelection();
@@ -506,12 +573,17 @@ namespace AuBonLivreDemarrage
             if (e == null) { MessageBox.Show(this, "Clique d'abord sur l'application à désactiver."); return; }
             if (!e.IsUser)
             {
-                MessageBox.Show(this, "Cette entrée concerne tous les comptes du PC. Pour la gérer, ouvre les paramètres de démarrage Windows.", "Entrée tous comptes");
+                MessageBox.Show(this, "Cette entrée est affichée pour information. Elle ne peut pas être modifiée par ce programme. Tu peux me demander conseil avant de la modifier dans Windows.", "Lecture seule");
                 return;
             }
             if (e.Protected)
             {
                 MessageBox.Show(this, "Cet élément est protégé par précaution. Il ne sera pas modifié.", "Élément protégé");
+                return;
+            }
+            if (e.Status == "Désactivé dans Windows")
+            {
+                MessageBox.Show(this, "Windows a déjà désactivé cet élément au démarrage.", "Déjà désactivé");
                 return;
             }
             string message = "Désactiver « " + e.Name + " » au démarrage de TON compte ?\n\n" +
@@ -588,6 +660,8 @@ namespace AuBonLivreDemarrage
             string shortcut = Path.Combine(startupFolder, name + ".lnk");
             try
             {
+                using (MainForm form = new MainForm()) Assert(form.Controls.Count > 0, "création de l’interface");
+                Assert(Program.ProcessCommands() != null, "lecture des processus");
                 Assert(Program.IsAI("Ollama serveur"), "repérage IA");
                 Assert(Program.IsAI("nova.exe"), "repérage Nova");
                 Assert(Program.IsProtected(@"C:\Windows\System32\cmd.exe"), "protection Windows");
@@ -596,6 +670,8 @@ namespace AuBonLivreDemarrage
                     k.SetValue(name, raw, RegistryValueKind.ExpandString);
                 StartupEntry e = new StartupEntry { Name = name, ValueName = name, Detail = raw, Kind = "Registry",
                     IsUser = true, ValueKind = RegistryValueKind.ExpandString };
+                List<string> warnings = new List<string>();
+                Assert(Program.GetStartup(warnings).Any(x => x.Kind == "Registry" && x.ValueName == name), "analyse du démarrage");
                 id1 = Program.DisableRegistry(e);
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Program.UserRun))
                     Assert(!k.GetValueNames().Contains(name), "désactivation du registre");
