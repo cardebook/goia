@@ -109,6 +109,7 @@ namespace AuBonLivreDemarrage
             ReadFolder(entries, warnings, Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Mon dossier Démarrage", true);
             ReadFolder(entries, warnings, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), "Démarrage tous comptes", false);
             ReadAIServices(entries, warnings);
+            ReadAIScheduledTasks(entries, warnings);
             return entries.OrderByDescending(x => x.IsAI).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
@@ -202,6 +203,50 @@ namespace AuBonLivreDemarrage
                 }
             }
             catch { warnings.Add("Impossible d'analyser les services Windows."); }
+        }
+
+        private static void ReadAIScheduledTasks(List<StartupEntry> list, List<string> warnings)
+        {
+            try
+            {
+                Type type = Type.GetTypeFromProgID("Schedule.Service");
+                if (type == null) { warnings.Add("Planificateur Windows indisponible."); return; }
+                dynamic scheduler = Activator.CreateInstance(type);
+                scheduler.Connect();
+                dynamic root = scheduler.GetFolder("\\");
+                ReadAITaskFolder(root, list, 0);
+            }
+            catch { warnings.Add("Impossible d'analyser les tâches planifiées."); }
+        }
+
+        internal static void ReadAITaskFolder(dynamic folder, List<StartupEntry> list, int depth)
+        {
+            if (depth > 12) return;
+            try
+            {
+                foreach (dynamic task in folder.GetTasks(1))
+                {
+                    try
+                    {
+                        string name = Convert.ToString(task.Name);
+                        string path = Convert.ToString(task.Path);
+                        string xml = Convert.ToString(task.Xml);
+                        if (!IsAI(name + " " + path + " " + xml)) continue;
+                        bool enabled = Convert.ToBoolean(task.Enabled);
+                        list.Add(new StartupEntry { Name = name, Source = "Tâche IA possible",
+                            Status = enabled ? "Activée — déclencheur à vérifier" : "Désactivée",
+                            Detail = path, Kind = "Task", IsUser = false, IsAI = true,
+                            Protected = IsProtected(name + " " + path + " " + xml) });
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            try
+            {
+                foreach (dynamic child in folder.GetFolders(0)) ReadAITaskFolder(child, list, depth + 1);
+            }
+            catch { }
         }
 
         internal static Dictionary<int, string> ProcessCommands()
@@ -479,11 +524,12 @@ namespace AuBonLivreDemarrage
         private TabPage MakeStartupTab()
         {
             string info = "Sélectionne une ligne puis désactive-la si tu n'en as pas besoin au démarrage. « IA possible » est un indice à vérifier, pas une certitude.\n" +
-                "Ton démarrage classique est modifiable. Services IA possibles : lecture seule. Les tâches planifiées et certaines applis Windows ne sont pas listées.";
+                "Ton démarrage classique est modifiable. Services et tâches IA possibles : lecture seule. Certaines applis Windows ne sont pas listées.";
             return MakeTab("1. Au démarrage", info, startupGrid,
                 Button("Désactiver la sélection", DisableClicked),
                 Button("Actualiser", delegate { RefreshAll(); }),
                 Button("Démarrage Windows", delegate { OpenWindowsStartup(); }),
+                Button("Tâches Windows", delegate { TryStart("taskschd.msc"); }),
                 Button("Exporter un rapport", ExportClicked));
         }
         private TabPage MakeProcessTab()
@@ -576,7 +622,7 @@ namespace AuBonLivreDemarrage
             if (e == null) { MessageBox.Show(this, "Clique d'abord sur l'application à désactiver."); return; }
             if (!e.IsUser)
             {
-                MessageBox.Show(this, "Cette entrée est affichée pour information. Elle ne peut pas être modifiée par ce programme. Tu peux me demander conseil avant de la modifier dans Windows.", "Lecture seule");
+                MessageBox.Show(this, "Cette entrée est affichée pour information. Elle ne peut pas être modifiée par ce programme. Pour une tâche, utilise le bouton Tâches Windows. Tu peux aussi me demander conseil avant de modifier quoi que ce soit.", "Lecture seule");
                 return;
             }
             if (e.Protected)
@@ -660,7 +706,7 @@ namespace AuBonLivreDemarrage
                     b.AppendLine("Analyse locale ; aucune modification automatique.");
                     b.AppendLine("Les chemins et lignes de commande ne figurent pas dans ce rapport.");
                     b.AppendLine();
-                    b.AppendLine("APPLICATIONS AU DÉMARRAGE ET SERVICES IA POSSIBLES");
+                    b.AppendLine("APPLICATIONS AU DÉMARRAGE ET SERVICES / TÂCHES IA POSSIBLES");
                     foreach (DataGridViewRow row in startupGrid.Rows)
                     {
                         StartupEntry e = row.Tag as StartupEntry;
@@ -681,7 +727,7 @@ namespace AuBonLivreDemarrage
                         if (++count >= 80) break;
                     }
                     b.AppendLine();
-                    b.AppendLine("Limites : tâches planifiées et certaines applications Windows non listées. L'indice IA est à vérifier.");
+                    b.AppendLine("Limites : seules les tâches et services correspondant aux noms d'IA recherchés sont listés. Certaines applications Windows sont absentes. L'indice IA est à vérifier.");
                     File.WriteAllText(dialog.FileName, b.ToString(), new UTF8Encoding(true));
                     MessageBox.Show(this, "Rapport enregistré. Tu peux l'envoyer pour demander quels éléments examiner.", "Rapport prêt");
                 }
@@ -698,6 +744,19 @@ namespace AuBonLivreDemarrage
             try { Process.Start(new ProcessStartInfo(command) { UseShellExecute = true }); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Ouverture impossible"); }
         }
+    }
+
+    internal sealed class TestTask
+    {
+        public string Name { get { return "Nova test"; } }
+        public string Path { get { return @"\ABL-tests\Nova test"; } }
+        public string Xml { get { return "<Task><Command>nova.exe</Command></Task>"; } }
+        public bool Enabled { get { return true; } }
+    }
+    internal sealed class TestTaskFolder
+    {
+        public object[] GetTasks(int flags) { return new object[] { new TestTask() }; }
+        public object[] GetFolders(int flags) { return new object[0]; }
     }
 
     internal static class SelfTest
@@ -718,6 +777,9 @@ namespace AuBonLivreDemarrage
                 Assert(Program.IsAI("Ollama serveur"), "repérage IA");
                 Assert(Program.IsAI("nova.exe"), "repérage Nova");
                 Assert(Program.IsAI("llama-server.exe"), "repérage du moteur Nova");
+                List<StartupEntry> fakeTasks = new List<StartupEntry>();
+                Program.ReadAITaskFolder(new TestTaskFolder(), fakeTasks, 0);
+                Assert(fakeTasks.Any(x => x.Kind == "Task" && x.Name == "Nova test"), "repérage des tâches planifiées");
                 Assert(Program.IsProtected(@"C:\Windows\System32\cmd.exe"), "protection Windows");
                 Assert(Program.IsProtected("SecurityHealth"), "protection sécurité");
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Program.UserRun))

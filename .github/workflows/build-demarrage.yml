@@ -14,7 +14,7 @@ jobs:
       - name: Compiler le programme Windows
         shell: pwsh
         run: |
-          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll /out:Demarrage_Au_Bon_Livre.exe /codepage:65001 Demarrage.cs
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll /reference:Microsoft.CSharp.dll /out:Demarrage_Au_Bon_Livre.exe /codepage:65001 Demarrage.cs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Tester sur Windows
         shell: pwsh
